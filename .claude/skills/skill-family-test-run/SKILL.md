@@ -3,44 +3,40 @@ name: skill-family-test-run
 description: 按已接受的测试方案与明确授权组织真实测试执行、增量复用与结果核收，隔离环境未执行与产品失败，并将结构化结果写回指定收据或候选 resultFile。
 ---
 
-# 组织执行并核收结果
+# 组织技能族测试执行与核收
 
-本技能依据已接受的测试方案和调用方的明确执行授权，组织真实测试运行、核验有效复用证据，并将逐项判读与收据交回原职责方。**方案里的命令文本本身不构成执行授权；未经调用方授权的命令一律不得运行，测试核收通过也不自动赋予 Git 提交、推送、打标签或发布权限。**
+本技能依据已接受的测试方案和调用方的明确执行授权，组织真实测试运行、增量复用核对与结构化收据核收，支持在 AGY、DSH、Claude Code、Codex 等多宿主中立运行。加载本技能时，以当前 `SKILL.md` 所在目录定位 `references/testing-methodology.md`（修订身份 `design-testing-methodology@0.1.2`）及 `references/upstream/release-skill-0.9.34/02-project-config.md` 规范参考；仅当本次任务明确是开发回归时才查阅开发夹具，普通用户调用不把开发夹具当作依赖。
 
-加载本技能时，以当前 `SKILL.md` 所在目录为基准读取同目录下的 `references/testing-methodology.md`（修订身份 `design-testing-methodology@0.1.2`）及 `references/upstream/release-skill-0.9.34/02-project-config.md`、`references/upstream/release-skill-0.9.34/test-intake.schema.json`、`references/upstream/release-skill-0.9.34/SOURCE.md`，不依赖调用方当前目录或本机绝对路径。仅当本次任务明确是开发回归时，才查阅开发夹具与预设判据；普通用户调用不把开发夹具当作依赖。
+## 一、适用场景与不做边界
 
-## 一、按影响面推进执行、返工与增量复测
+- **唯一适用归口**：技能族全生命周期测试执行组织、增量失效重算、工具替身离线回放、无配方公开入口 E2E 组织及发布前测试交接唯一归本技能族。
+- **跨族分界**：浏览器 Web 页面自动化执行与前端 Playwright 调试归软件工程 `e2e-test` 技能族。
+- **核心禁令**：**方案里的命令文本不构成执行授权**；未经调用方明确授权不得运行命令，测试核收通过也不自动授予 Git 提交、推送、打标签或发布权限；不篡改原要求或隐藏验收答案。
 
-遵循 `references/testing-methodology.md` 中“从本批变更推进到稳定验证”的顺序开展工作：
+## 二、核心对象与输入输出契约
 
-1. **先跑聚焦验证，再刷官方派生**：实施与返工期间优先运行能直接验证当前改动的聚焦测试，通过后调用项目既有官方入口刷新受影响的生成物或锁文件，最后在稳定快照上集中审阅并运行一次完整权威门禁，不为每处小改动反复跑全套慢门禁。
-2. **区分编排环境故障与真实产品失败**：
-   - **编排或环境未执行（`not_executed` / `orchestration_error`）**：因 `PATH` 未前置匹配 Node.js 版本、工作目录不对、依赖未装或命令参数拼写错误而未跑进被测产品逻辑时，在授权范围内修正环境并继续，同时保留原始报错记录；未能修正时如实记为 `not_executed`，绝不混同于产品逻辑缺陷，也绝不算通过。
-   - **产品失败（`failed` / `product_failure`）**：被测产品真实运行后违反合同、Schema 或领域判据时，按原阶段、原对象完整保留失败记录交回产品方修复，严禁通过改参数、降判据或只挑成功重试掩盖失败。在正常任务中提前发现并修正路径拼写不判任务失败；但若未实际发生“真实工具报错 -> 参数修正 -> 继续调用”，不得声称故障恢复专项（如 `TC-002`）已通过验证。
-3. **返工后的增量失效与复用重算**：产品修复或局部改动后，只重判或补测受影响条目，已成立且依赖未变的有效通过项不再重跑。若项目或环境已安装公开 npm 包 `skill-family-test`（提供 `sft` CLI，可通过 `pnpm add -D skill-family-test` 或 `npm install -D skill-family-test` 安装，与宿主内的 `skill-family-test` 插件配合使用），可通过文件 SHA-256 摘要精确计算失效范围并拦截被篡改的旧证据：
-   ```bash
-   npx sft invalidate-changed --root /absolute/project/path --input invalidation-manifest.json --format markdown
-   ```
-   判据版本更新后，旧规则下的通过结论失效（标记为待重判或待补测），观察材料充足时按新判据重判，不足时补跑，不得把新规则结论回填篡改为旧规则通过。
+- **输入**：已接受的测试方案、调用方明确执行授权、被测对象与交付阶段、既有观察与证据 SHA-256 摘要，以及发布流程下的 `requirementsFile` 与 `subjectDigest`。
+- **输出**：写入授权路径的结构化收据、增量失效报告、工具替身离线回放收据、结论前置 Markdown 摘要或发布 `resultFile`。
+- **三项状态红线**：
+  1. **零退出码不等于业务通过**：退出码为 `0` 或 JSON 合法但业务未完成时，只能记为 `incomplete`（`verdict: not-evaluated`）；业务是否达标由原 `acceptor` 判读，“不适用”由原 `owner` 出具依据。
+  2. **`explicitly_skipped` 严禁冒充通过**：仅 `optional: true` 且经维护者批准跳过的可选测试可用，必填 `approvedBy`、`reason`、`applicabilityBoundary`、`residualRisks` 与 `fallbackGates`；其 `verdict` 固定为 `not-evaluated`（`passed: false`），必选门禁严禁跳过。
+  3. **隔离环境故障与产品失败**：因 `PATH`、Node.js 版本或参数拼写导致未跑进被测逻辑时记 `not_executed`（`orchestration_error`），可在授权内修环境并保留原报错续跑；违反合同或判据时记 `failed`（`product_failure`）交回开发方修复。故障恢复专项仅在真实发生“工具报错 -> 参数修正 -> 继续调用”三步时才算通过。
 
-## 二、结果核收红线与 `sft` CLI 收据生成
+## 三、分步工序与脚本/子智能体分工
 
-1. **退出码零不等于业务通过**：进程退出码为 `0`、JSON 结构合法或脚本正常结束，都不能单独证明业务达标。只要业务目标尚未完成，处置状态只能记为 `incomplete`（`verdict: not-evaluated`）；业务是否通过由原方案指定的领域验收人（`acceptor`）判读，“不适用”由原要求持有方（`owner`）给出范围依据。
-2. **可选测试显式跳过（`explicitly_skipped`）严禁冒充通过**：仅对 `optional: true` 且经维护者明确批准本轮跳过的可选测试，才允许生成 `explicitly_skipped` 记录，并必填批准人（`approvedBy`）、跳过原因（`reason`）、适用边界（`applicabilityBoundary`）、残余风险（`residualRisks`）与仍在兜底的基础必检门禁（`fallbackGates`）。跳过项的结论固定为 `not-evaluated`，**绝不计入 `passed`**；必选门禁严禁跳过。
-3. **结构化核收、工具替身回放与可读摘要**：可用 `sft` CLI 校验证据文件摘要、生成收据并渲染结论前置的 Markdown 报告；涉及外部工具、MCP 或 CLI 替身回归时，可先用 `sft seal-mock` 脱敏封存夹具，再用 `sft verify-replay` 离线核收调用参数与时序（输出受控 JSON 收据）：
-   ```bash
-   npx sft record-run --root /absolute/project/path --input run-input.json --out receipt.json --format markdown
-   npx sft verify-replay --root /absolute/project/path --input replay-run.json --out replay-receipt.json
-   ```
-   存在缺证、失败、未执行或未覆盖的必测项时，整案保持未通过；补齐同一对象的缺项并经原判据核验后即停止，不把增量复测结果改名为完整门禁记录。获准的有限降级须如实记录预期差距与返工条件，不得写成“95% 实测成功率”。
+1. **聚焦实测与派生刷新（执行方）**：实施与返工期间先运行直接验证改动的聚焦测试；修改稳定后调用官方入口刷新受管生成物或锁文件，再在冻结快照上集中审阅并运行一次完整权威门禁，不为每处微调反复空跑全套。
+2. **多样本探针、工具替身与增量失效（`sft` CLI）**：在项目或环境中安装公开 npm 包 `skill-family-test`（提供 `sft` CLI）后按需调用：
+   - **增量失效重算**：`npx sft invalidate-changed --root /absolute/project/path --input invalidation-manifest.json --format markdown`，按依赖文件 SHA-256 与 `criterionVersion` 只重跑受波及项，判据升级后旧规则通过自动失效，未改依赖的有效项不重复空跑。
+   - **无配方公开入口探针**：`npx sft eval-smoke --root /absolute/project/path --input smoke-suite.json --strict-recipe-free --format markdown`，核验公开 `entrypoint`、≥2 份异构样本与修改前后交叉回归，正式验收禁止 `recipeFree: false`。
+   - **外部工具替身回放**：用 `sft seal-mock` 脱敏封存夹具，再用 `npx sft verify-replay --root /absolute/project/path --input replay-run.json --out replay-receipt.json` 在零外部副作用下校验参数与调用时序。
+3. **独立判读、收据核收与发布交接（独立验收方 / `release-skill@0.9.34`）**：独立验收样本与答案由验收方隔离保管，在独立隔离上下文或原验收职责方完成判读，严禁混入开发上下文。用 `npx sft record-run --root /absolute/project/path --input run-input.json --out receipt.json --format markdown` 生成核收收据与报告。处于真实发布流程时，对照 `release-skill@0.9.34` 随包参考只读消费 `requirementsFile` 与 `subjectDigest`，将逐项 `disposition` 写回授权 `resultFile`（不含顶层 `PASS`），缺证交回同一候选路径，新旧版本兼容性由消费方实核。
 
-## 三、独立验收边界与发布形态交接
+## 四、AI 首轮自审清单与完成判据
 
-1. **独立材料边界**：独立验收材料与隐藏答案由验收持有方隔离保管，不进入开发上下文或外部表达服务。访问隔离无法核实时，仅暂停该项独立验收结论，不伪造隔离环境，也不阻断其他已就绪条目的执行核收。
-2. **发布候选交接（`release-skill@0.9.34`）**：仅当调用方明确处于真实发布流程时，才对照同目录 `references/upstream/release-skill-0.9.34/02-project-config.md` 与 `test-intake.schema.json`（来源见同目录 `SOURCE.md`）组织交接，平时开发回归不为套用本入口而伪造发布候选：
-   - 只读调用方的 `requirementsFile`、阶段与候选对象，直接使用发布工具计算好的 `subjectDigest`，不修改要求附件或已接受原件。
-   - 将逐项结果写入授权的 `resultFile`（顶层仅含 `formatVersion`、`subjectDigest`、`requirementsSha256`、`results`，不含顶层 `PASS` 字段；标准发布 Schema 中每项 `disposition` 使用 `executed`、`reused`、`not-applicable`、`failed`、`incomplete`、`uncovered`）。
-   - 缺证或未完成时交回同一 `candidatePath` 供补测后继续准备；正式接受后的原件保持路径与字节不变，新批次另用新路径。若调用方使用的 `release-skill` 版本与随包参考不一致，由消费方核对兼容性，不仅凭 Schema 相似直接宣布组合通过。
+- 全部执行命令均具备调用方明确授权，未越权执行 Git 或远端发布写操作；
+- 退出码 0 未顶替业务通过，`explicitly_skipped` 未计入 `passed`，`orchestration_error` 与 `product_failure` 严格分栏；
+- 独立验收材料未泄入开发或润色上下文，局部复测未冒充批末完整门禁，获准降级如实写明差距；
+- 必测项均已实测或六要素有效复用、证据 SHA-256 核验无篡改且无未披露缺口，达到停止条件即止。
 
 <!-- @feature TST002 @scenario S-001 S-002 S-003 -->
 <!-- @feature TST003 @scenario S-004 -->

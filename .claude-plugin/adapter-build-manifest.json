@@ -9,22 +9,22 @@
     "relPath": ".claude/skills"
   },
   "sourceClosure": {
-    "digest": "addbb997012c11186b76708fd1c6870e5b763caee27c794c33df800c262987f0",
+    "digest": "656b6abd3a5a3f02eeebb45abfd5c1148c95740c55551ba438c0372cbfe1a53a",
     "members": [
       {
         "sourcePath": "skill-family-test-plan/references/testing-methodology.md",
-        "sha256": "484372e1d66c280036b48f81acc3b5556758dfcacd00fb70014dcc0a2985b64a",
-        "bytes": 15694
+        "sha256": "f4d4327ee5cb5f4df9f06e857b0b4b40ceca2311c10a1aab905058e902e53a91",
+        "bytes": 15932
       },
       {
         "sourcePath": "skill-family-test-plan/SKILL.md",
-        "sha256": "147bc6a577758053af9701d4ca5dc4e632025f23986ed744e4e10cfcc37e336e",
-        "bytes": 7528
+        "sha256": "ee1ac421fb65f98f60db393dbae8eaeafe806ef2bd669a443982704b7499a171",
+        "bytes": 5238
       },
       {
         "sourcePath": "skill-family-test-run/references/testing-methodology.md",
-        "sha256": "484372e1d66c280036b48f81acc3b5556758dfcacd00fb70014dcc0a2985b64a",
-        "bytes": 15694
+        "sha256": "f4d4327ee5cb5f4df9f06e857b0b4b40ceca2311c10a1aab905058e902e53a91",
+        "bytes": 15932
       },
       {
         "sourcePath": "skill-family-test-run/references/upstream/release-skill-0.9.34/02-project-config.md",
@@ -43,8 +43,8 @@
       },
       {
         "sourcePath": "skill-family-test-run/SKILL.md",
-        "sha256": "2fc29ece1721f2f40f83c1d6e6df2df2cdfe6b97288b5f70d6b01bb8c951c282",
-        "bytes": 6917
+        "sha256": "01209d87500cd4fafc145ad55ebc4248badb3a33dfcffabb54908dab75f483ad",
+        "bytes": 5540
       }
     ]
   },
@@ -52,20 +52,20 @@
     {
       "sourcePath": "skill-family-test-plan/references/testing-methodology.md",
       "target": ".claude/skills/skill-family-test-plan/references/testing-methodology.md",
-      "sha256": "484372e1d66c280036b48f81acc3b5556758dfcacd00fb70014dcc0a2985b64a",
-      "bytes": 15694
+      "sha256": "f4d4327ee5cb5f4df9f06e857b0b4b40ceca2311c10a1aab905058e902e53a91",
+      "bytes": 15932
     },
     {
       "sourcePath": "skill-family-test-plan/SKILL.md",
       "target": ".claude/skills/skill-family-test-plan/SKILL.md",
-      "sha256": "147bc6a577758053af9701d4ca5dc4e632025f23986ed744e4e10cfcc37e336e",
-      "bytes": 7528
+      "sha256": "ee1ac421fb65f98f60db393dbae8eaeafe806ef2bd669a443982704b7499a171",
+      "bytes": 5238
     },
     {
       "sourcePath": "skill-family-test-run/references/testing-methodology.md",
       "target": ".claude/skills/skill-family-test-run/references/testing-methodology.md",
-      "sha256": "484372e1d66c280036b48f81acc3b5556758dfcacd00fb70014dcc0a2985b64a",
-      "bytes": 15694
+      "sha256": "f4d4327ee5cb5f4df9f06e857b0b4b40ceca2311c10a1aab905058e902e53a91",
+      "bytes": 15932
     },
     {
       "sourcePath": "skill-family-test-run/references/upstream/release-skill-0.9.34/02-project-config.md",
@@ -88,9 +88,9 @@
     {
       "sourcePath": "skill-family-test-run/SKILL.md",
       "target": ".claude/skills/skill-family-test-run/SKILL.md",
-      "sha256": "2fc29ece1721f2f40f83c1d6e6df2df2cdfe6b97288b5f70d6b01bb8c951c282",
-      "bytes": 6917
+      "sha256": "01209d87500cd4fafc145ad55ebc4248badb3a33dfcffabb54908dab75f483ad",
+      "bytes": 5540
     }
   ],
-  "digest": "62765e838e139036efdcf7384f7106ec7d4ed54e73917e6de2479d2bf65bb052"
+  "digest": "6ca874d5a2c73b6a5b7d7dd4e0ce396ec99b6247e514fa1c45e2b848c3055bbb"
 }

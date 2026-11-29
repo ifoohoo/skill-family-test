@@ -94,10 +94,10 @@ related_scenarios: [S-001, S-002, S-003]
 
 | 子命令 | 核心校验对象 | 关键防伪与直接行为规则 |
 | --- | --- | --- |
-| `sft validate-plan` | 测试方案结构、`bindings` 摘要、`acceptanceCriteria`（`US-033`） | 核对磁盘设计/需求原件 SHA-256 与方案一致，拒绝规划阶段预标 `passed`；区分真实行为层 `DIRECT_BEHAVIOR_LAYERS`（`integration`、`e2e`、`cli-smoke`、`direct-behavior`、`host`、`payload`、`scenario`、`acceptance` 或 `verificationDepth: "direct"`）与纯替身层 `MOCK_ONLY_LAYERS`（`unit-mock`、`mock`、`stub`）。对仅由模拟层覆盖的 `AC-*` 默认发出中文告警，传入 `--strict-ac-behavior` 或声明 `requireDirectBehavior: true` 时升级为 `mock_only_coverage` 硬阻断；`unit` 间接单测在未开启严格模式时保持向后兼容。 |
+| `sft validate-plan` | 测试方案结构、`bindings` 摘要、`acceptanceCriteria`（`US-033` / `US-SFT-002`） | 核对磁盘设计/需求原件 SHA-256 与方案一致，拒绝规划阶段预标 `passed`；区分真实行为层 `DIRECT_BEHAVIOR_LAYERS`（`integration`、`e2e`、`cli-smoke`、`direct-behavior`、`host`、`payload`、`scenario`、`acceptance` 或 `verificationDepth: "direct"`）、间接单测层（`unit`）与纯替身层 `MOCK_ONLY_LAYERS`（`unit-mock`、`mock`、`stub`）。无论字符串还是对象形态，缺少直接行为验证的 `AC-*` 默认发出中文 `SFT_AC_BEHAVIOR_WARNING`（保持向后兼容 `valid: true`），传入 `--strict-ac-behavior` 或声明 `requireDirectBehavior: true` 时升级为硬阻断。 |
 | `sft record-run` | 测试执行结果与收据生成 | 隔离 `explicitly_skipped`（结论恒为 `not-evaluated`、`passed: false`）与 `orchestration_error`（环境未跑进被测产品），拒绝无有效判据或仅靠静态存在充当通过。 |
 | `sft invalidate-changed` | 变更前后文件摘要与判据版本 | 逐一比对测试项依赖文件的 SHA-256 与 `criterionVersion`，保留未受影响旧证，仅使受改动波及或原件被篡改的条目失效。 |
-| `sft eval-smoke` | 工程化前最小代表性样本集 | 要求至少 `2` 份结构/场景异构样本且校验修改前后交叉回归，防止针对新样本打硬编码补丁弄坏旧样本。 |
+| `sft eval-smoke` | 工程化前最小代表性样本集与公开入口探针（`US-SFT-001`） | 要求至少 `2` 份结构/场景异构样本并校验修改前后交叉回归，支持公开技能入口 `entrypoint` 与无内部通关配方标记 `recipeFree`；`recipeFree: false` 默认告警，正式验收（`formalAcceptance: true` 或 `--strict-recipe-free`）下直接阻断。 |
 | `sft seal-mock` | 外部工具 / MCP / CLI 录制夹具 | 剥离令牌密钥等敏感凭据，规范化入参并计算 `argsSha256`、`responseSha256` 与 `fixtureDigestSha256`（仅输出 JSON 夹具）。 |
 | `sft verify-replay` | 离线工具调用轨迹与封存夹具 | 零外部请求校验工具调用参数、时序及必选期望消费闭环，夹具篡改或参数失配立即失败关闭（仅输出 JSON 收据）。 |
 | `sft render-report` | 结构化核收结果 JSON | 确定性生成结论前置 Markdown 摘要，分栏展示实测通过、有效复用、可选显式跳过、环境未执行与产品失败，以及验收条件直接行为覆盖告警。 |

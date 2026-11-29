@@ -79,16 +79,20 @@ export function renderAcceptanceReport(payload) {
       throw createSftError(SFT_ERROR_CODES.INVALID_ARGS, "renderAcceptanceReport 收到的 eval-smoke-report 对象缺少必需字段。");
     }
     const cs = payload.comparisonSummary ?? {};
+    const smokeWarnings = Array.isArray(payload.warnings) ? payload.warnings : [];
     const lines = [
       `# 最小样本探针与防过拟合评估摘要（${payload.skillId}）`,
       "",
       `- **探针结论**：${payload.passed ? "通过（满足 ≥2 份异构样本且无回归退化）" : "未通过（存在过拟合风险、异构性不足或样本断言失败）"}`,
+      ...(payload.entrypoint ? [`- **公开技能入口**：\`${payload.entrypoint}\``] : []),
+      ...(typeof payload.recipeFree === "boolean" ? [`- **无内部配方准则（\`recipeFree\`）**：\`${payload.recipeFree}\``] : []),
       `- **样本数量与异构性**：共 ${payload.sampleCount} 份样本，异构核验 ${payload.heterogeneous ? "通过" : "未通过"}`,
       `- **修改前后对比**：修复转绿 ${cs.improved ?? 0} 项，保持通过 ${cs.preservedPass ?? 0} 项，回归退化 ${cs.regressed ?? 0} 项，持续失败 ${cs.stillFailing ?? 0} 项`,
       "",
       "## 样本明细",
       "",
       ...payload.samples.map((s) => `- **\`${s.id}\`**（变化：\`${s.transition}\`，当前结论：\`${s.afterVerdict}\`）${s.failedAssertions.length > 0 ? ` —— 失败项：${s.failedAssertions.join("；")}` : ""}`),
+      ...(smokeWarnings.length > 0 ? ["", "## 公开入口与无配方告警", "", ...smokeWarnings.map((w) => `- [${w.code}] ${w.message}`)] : []),
       ...(payload.findings.length > 0 ? ["", "## 风险与修复提示", "", ...payload.findings.map((f) => `- [${f.code}] ${f.message}`)] : []),
       "",
     ];

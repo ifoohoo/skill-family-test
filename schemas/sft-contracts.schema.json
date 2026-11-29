@@ -278,6 +278,19 @@
       "properties": {
         "schemaVersion": { "const": 1, "description": "最小探针套件契约版本号，固定为 1。" },
         "skillId": { "type": "string", "minLength": 1, "description": "被验证的技能名称或逻辑标识。" },
+        "entrypoint": {
+          "type": "string",
+          "minLength": 1,
+          "description": "可选或推荐声明的公开被测技能入口路径或技能标识（如 skills/my-skill/SKILL.md），用于标识从用户可见公开入口触发端到端验证。"
+        },
+        "recipeFree": {
+          "type": "boolean",
+          "description": "是否遵守无内部通关配方准则（测试输入严禁夹带先调哪个脚本或参数的作弊提示）；显式设为 false 时默认告警，在 formalAcceptance: true 或 --strict-recipe-free 下直接阻断。"
+        },
+        "formalAcceptance": {
+          "type": "boolean",
+          "description": "是否处于正式验收模式；为 true 时若 recipeFree 显式为 false 将直接阻断，未声明 entrypoint 时发出推荐告警。"
+        },
         "samples": {
           "type": "array",
           "minItems": 2,

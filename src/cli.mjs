@@ -49,6 +49,7 @@ export const CLI_HELP_TEXT = `sft —— 技能族测试规划校验、运行收
   --format, -f <fmt>     输出格式：json（默认）或 markdown
   --json                 --format json 的便捷兼容开关（不能与 --format markdown 同时使用）
   --strict-ac-behavior   在 validate-plan 中将验收条件仅靠 unit-mock 或无直接行为层覆盖的告警升级为硬阻断
+  --strict-recipe-free   在 eval-smoke 正式验收中禁止 recipeFree: false（夹带内部通关配方时直接阻断）
   --version, -v          查看当前版本号
   --help, -h             查看本帮助说明
 `;
@@ -66,7 +67,7 @@ function consumeOptionValue(argv, index, flag) {
 }
 
 function parseCliArgs(argv) {
-  const args = { subcommand: null, input: null, root: null, out: null, format: "json", strictAcBehavior: false, version: false, help: false };
+  const args = { subcommand: null, input: null, root: null, out: null, format: "json", strictAcBehavior: false, strictRecipeFree: false, version: false, help: false };
   let explicitFormat = null;
   let hasJsonFlag = false;
   for (let i = 0; i < argv.length; i += 1) {
@@ -77,6 +78,8 @@ function parseCliArgs(argv) {
       args.version = true;
     } else if (token === "--strict-ac-behavior") {
       args.strictAcBehavior = true;
+    } else if (token === "--strict-recipe-free") {
+      args.strictRecipeFree = true;
     } else if (token === "--json") {
       hasJsonFlag = true;
     } else if (token === "--input" || token === "-i") {
@@ -230,7 +233,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
         await writeContainedJsonAtomic(effectiveRoot, args.out, result);
       }
     } else if (args.subcommand === "eval-smoke") {
-      result = await evaluateSmokeSamples(inputData, { root: effectiveRoot });
+      result = await evaluateSmokeSamples(inputData, { root: effectiveRoot, strictRecipeFree: args.strictRecipeFree });
       passed = result.passed;
       if (args.out) {
         await writeContainedJsonAtomic(effectiveRoot, args.out, result);

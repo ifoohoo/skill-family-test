@@ -373,7 +373,7 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
       const baseMsg = `验收条件 "${crit.id}" 当前仅由模块单测层（${labelSummary}）覆盖，缺少直接行为层（integration / e2e / cli-smoke / direct-behavior 或 verificationDepth: "direct"）验证。`;
       if ((strictAcBehavior && crit.requireDirectBehavior !== false) || crit.requireDirectBehavior === true) {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, baseMsg, { criterionId: crit.id, reasonCode: "missing_direct_behavior" });
-      } else if (crit.structured && crit.requireDirectBehavior !== false) {
+      } else if (crit.requireDirectBehavior !== false) {
         warnings.push({
           code: "SFT_AC_BEHAVIOR_WARNING",
           criterionId: crit.id,

@@ -1,6 +1,7 @@
 // @feature TST001 @scenario S-003
 // 轻量多样本防过拟合探针（覆盖 US-005 工程化前最小代表性样本验证、US-007 换材料回归对比）。
 
+import path from "node:path";
 import { createSftError, SFT_ERROR_CODES } from "./errors.mjs";
 import { readContainedBytesAndDigest, sha256Hex } from "./fs-utils.mjs";
 import { validateContractByDefinition } from "./schema-validator.mjs";
@@ -120,7 +121,54 @@ async function loadPayload(directValue, fileField, root, label) {
   return undefined;
 }
 
-export async function evaluateSmokeSamples(suiteInput, { root = null } = {}) {
+function validateEntrypoint(rawEntrypoint, findings) {
+  if (rawEntrypoint === undefined || rawEntrypoint === null) return null;
+  if (typeof rawEntrypoint !== "string") {
+    return null;
+  }
+  if (rawEntrypoint.includes("\0")) {
+    findings.push({
+      code: SFT_ERROR_CODES.SMOKE_OVERFIT_RISK,
+      sampleId: null,
+      reasonCode: "invalid_entrypoint",
+      message: "entrypoint 禁止包含空字节（\\0）。",
+    });
+    return null;
+  }
+  const trimmed = rawEntrypoint.trim();
+  if (trimmed === "") {
+    findings.push({
+      code: SFT_ERROR_CODES.SMOKE_OVERFIT_RISK,
+      sampleId: null,
+      reasonCode: "invalid_entrypoint",
+      message: "entrypoint 不能为空白字符串；请传入公开 SKILL.md 相对路径或公开技能入口名称。",
+    });
+    return null;
+  }
+  const slashNormalized = trimmed.replace(/\\/g, "/");
+  const hasAbsolutePrefix = slashNormalized.startsWith("/") || /^[A-Za-z]:/.test(slashNormalized);
+  const hasParentTraversal = /(?:^|\/)\.\.(?:\/|$)/.test(slashNormalized);
+  const normalized = path.posix.normalize(slashNormalized).replace(/\/+$/, "");
+  if (
+    hasAbsolutePrefix ||
+    hasParentTraversal ||
+    normalized === "" ||
+    normalized === "." ||
+    normalized === ".." ||
+    normalized.startsWith("../")
+  ) {
+    findings.push({
+      code: SFT_ERROR_CODES.SMOKE_OVERFIT_RISK,
+      sampleId: null,
+      reasonCode: "invalid_entrypoint",
+      message: `entrypoint（"${trimmed}"）必须为指向具体文件或入口名的项目内相对路径，禁止使用 "."、".."、空路径或宿主机绝对路径。`,
+    });
+    return trimmed;
+  }
+  return normalized;
+}
+
+export async function evaluateSmokeSamples(suiteInput, { root = null, strictRecipeFree = false } = {}) {
   if (!suiteInput || typeof suiteInput !== "object" || Array.isArray(suiteInput)) {
     throw createSftError(SFT_ERROR_CODES.SMOKE_OVERFIT_RISK, "最小样本探针输入必须是 JSON 对象。");
   }
@@ -134,9 +182,11 @@ export async function evaluateSmokeSamples(suiteInput, { root = null } = {}) {
   const schemaCheck = validateContractByDefinition("evalSmokeSuite", suiteInput);
   const rawSamples = Array.isArray(suiteInput.samples) ? suiteInput.samples : [];
   const findings = [];
+  const warnings = [];
   if (!schemaCheck.valid) {
     for (const err of schemaCheck.errors) {
       if (err.instancePath === "/samples" && err.keyword === "minItems") continue;
+      if (err.instancePath === "/entrypoint" && err.keyword === "minLength") continue;
       if (err.instancePath === "" || err.instancePath === "/schemaVersion" || err.instancePath === "/skillId") {
         throw createSftError(
           SFT_ERROR_CODES.SMOKE_OVERFIT_RISK,
@@ -159,6 +209,41 @@ export async function evaluateSmokeSamples(suiteInput, { root = null } = {}) {
         instancePath: err.instancePath,
       });
     }
+  }
+
+  const entrypoint = validateEntrypoint(suiteInput.entrypoint, findings);
+  const recipeFree = typeof suiteInput.recipeFree === "boolean" ? suiteInput.recipeFree : null;
+  const isFormalAcceptance = strictRecipeFree === true || suiteInput.formalAcceptance === true;
+  if (recipeFree === false) {
+    const recipeMsg = "测试输入显式声明 recipeFree: false（疑似向被测技能输入夹带内部通关配方或预设调用顺序）；真实技能族 E2E 必须从公开入口下发无配方业务任务。";
+    if (isFormalAcceptance) {
+      findings.push({
+        code: SFT_ERROR_CODES.SMOKE_OVERFIT_RISK,
+        sampleId: null,
+        reasonCode: "recipe_leak_detected",
+        message: recipeMsg,
+      });
+    } else {
+      warnings.push({
+        code: "SFT_RECIPE_FREE_WARNING",
+        reasonCode: "recipe_leak_detected",
+        message: `${recipeMsg}（传入 --strict-recipe-free 或设置 formalAcceptance: true 将直接阻断）`,
+      });
+    }
+  } else if (isFormalAcceptance && recipeFree !== true) {
+    findings.push({
+      code: SFT_ERROR_CODES.SMOKE_OVERFIT_RISK,
+      sampleId: null,
+      reasonCode: "recipe_free_required",
+      message: "正式验收模式（formalAcceptance: true 或 --strict-recipe-free）下必须显式声明 recipeFree: true，确认输入样本未夹带内部通关配方。",
+    });
+  }
+  if (isFormalAcceptance && !entrypoint) {
+    warnings.push({
+      code: "SFT_ENTRYPOINT_MISSING_WARNING",
+      reasonCode: "missing_entrypoint",
+      message: "正式验收模式下建议显式声明公开技能入口 entrypoint（例如 skills/<skill>/SKILL.md），以便核对测试确实从公开入口启动。",
+    });
   }
 
   if (rawSamples.length < 2) {
@@ -279,12 +364,16 @@ export async function evaluateSmokeSamples(suiteInput, { root = null } = {}) {
     schemaVersion: 1,
     kind: "skill-family-test.eval-smoke-report",
     skillId: suiteInput.skillId,
+    entrypoint,
+    recipeFree,
+    formalAcceptance: isFormalAcceptance,
     passed: findings.length === 0 && heterogeneous && allAfterPassed,
     sampleCount: evaluatedSamples.length,
     heterogeneous,
     hasBaselineComparison,
     comparisonSummary: summary,
     samples: evaluatedSamples,
+    warnings,
     findings,
   };
 }

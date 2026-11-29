@@ -43,7 +43,7 @@ sft --help
 sft validate-plan --root <项目根目录> --input test-plan.json [--strict-ac-behavior] [--format json|markdown]
 sft record-run --root <项目根目录> --input run-input.json --out receipt.json [--format json|markdown]
 sft invalidate-changed --root <项目根目录> --input invalidation-manifest.json [--format json|markdown]
-sft eval-smoke --root <项目根目录> --input smoke-suite.json [--format json|markdown]
+sft eval-smoke --root <项目根目录> --input smoke-suite.json [--strict-recipe-free] [--format json|markdown]
 sft seal-mock --root <项目根目录> --input raw-mock.json [--out sealed-mock.json] [--json]
 sft verify-replay --root <项目根目录> --input replay-run.json [--out replay-receipt.json] [--json]
 sft render-report --input receipt.json [--root <项目根目录> --out report.md]
@@ -51,10 +51,10 @@ sft render-report --input receipt.json [--root <项目根目录> --out report.md
 
 | 子命令 | 核心职责 |
 | --- | --- |
-| `validate-plan` | 校验测试方案阶段边界、原件 SHA-256 摘要，以及验收条件（`AC-*`）直接行为层覆盖（支持 `--strict-ac-behavior`） |
+| `validate-plan` | 校验测试方案阶段边界、原件 SHA-256 摘要，以及字符串与对象全形态验收条件（`AC-*`）直接行为层覆盖（缺直接行为默认告警，`--strict-ac-behavior` 下阻断） |
 | `record-run` | 核收测试运行记录与证据摘要，隔离 `explicitly_skipped`（`not-evaluated`）与 `orchestration_error`（环境未执行） |
 | `invalidate-changed` | 对比变更前后的文件摘要与判据版本，计算可继续复用项与必须重跑的失效项 |
-| `eval-smoke` | 运行工程化前最小代表性样本探针（要求 `>=2` 份异构样本与修改前后交叉回归对比） |
+| `eval-smoke` | 运行工程化前最小代表性样本探针（要求 `>=2` 份异构样本、修改前后交叉回归对比，支持公开 `entrypoint` 与 `--strict-recipe-free` 无配方校验） |
 | `seal-mock` | 剥离敏感凭据并封存外部工具、MCP 或 CLI 的 I/O 录制夹具（固定输出受控 JSON，不支持 `--format markdown`） |
 | `verify-replay` | 离线回放核收工具调用参数与时序闭环（固定输出受控 JSON 收据，不支持 `--format markdown`） |
 | `render-report` | 将核收结果 JSON 渲染为结论前置的 Markdown 报告 |

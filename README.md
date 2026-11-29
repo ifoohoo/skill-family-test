@@ -1,6 +1,6 @@
 # skill-family-test
 
-`skill-family-test` 是技能族生态的跨技能共享测试核收库与确定性 CLI 工具包（提供 `sft` 命令），按 `support` 支撑分层独立发布至公开 npm 仓库。它负责在零网络条件下校验测试计划、核收结构化运行收据、计算改动增量失效范围、运行多样本防过拟合探针，并渲染结论前置的 Markdown 报告。
+`skill-family-test` 是技能族体系的跨技能共享测试核收库与确定性 CLI 工具包（提供 `sft` 命令），按 `support` 支撑分层发布至公开 npm 仓库。它负责在离线零网络条件下校验测试计划、核收结构化运行收据、计算改动增量失效范围、运行多样本防过拟合探针、脱敏封存与回放外部工具替身夹具，并渲染结论前置的 Markdown 报告。
 
 需要让 AI 编程宿主调用规划与执行工作流时，请同时在对应宿主安装 `skill-family-test` 多宿主插件（提供 `skill-family-test-plan` 与 `skill-family-test-run` 两个协同技能）。
 
@@ -27,8 +27,13 @@ import {
   recordTestRun,
   invalidateChangedTests,
   evaluateSmokeSamples,
+  sealToolMockFixture,
+  createDeterministicToolReplayer,
+  verifyToolReplayRun,
   renderAcceptanceReport,
 } from "skill-family-test";
+// 也可按需从子路径导入工具替身封存与回放原语：
+// import { sealToolMockFixture, verifyToolReplayRun } from "skill-family-test/tool-mock-replay";
 ```
 
 ## `sft` CLI 子命令与退出码
@@ -39,6 +44,8 @@ sft validate-plan --root <项目根目录> --input test-plan.json [--strict-ac-b
 sft record-run --root <项目根目录> --input run-input.json --out receipt.json [--format json|markdown]
 sft invalidate-changed --root <项目根目录> --input invalidation-manifest.json [--format json|markdown]
 sft eval-smoke --root <项目根目录> --input smoke-suite.json [--format json|markdown]
+sft seal-mock --root <项目根目录> --input raw-mock.json [--out sealed-mock.json] [--json]
+sft verify-replay --root <项目根目录> --input replay-run.json [--out replay-receipt.json] [--json]
 sft render-report --input receipt.json [--root <项目根目录> --out report.md]
 ```
 
@@ -46,8 +53,10 @@ sft render-report --input receipt.json [--root <项目根目录> --out report.md
 | --- | --- |
 | `validate-plan` | 校验测试方案阶段边界、原件 SHA-256 摘要，以及验收条件（`AC-*`）直接行为层覆盖（支持 `--strict-ac-behavior`） |
 | `record-run` | 核收测试运行记录与证据摘要，隔离 `explicitly_skipped`（`not-evaluated`）与 `orchestration_error`（环境未执行） |
-| `invalidate-changed` | 对比变更前后的文件摘要与判据版本，精准计算可安全复用项与必须重跑的失效项 |
-| `eval-smoke` | 运行工程化前最小代表性样本探针（强制 `>=2` 份异构样本与修改前后交叉回归对比） |
+| `invalidate-changed` | 对比变更前后的文件摘要与判据版本，计算可继续复用项与必须重跑的失效项 |
+| `eval-smoke` | 运行工程化前最小代表性样本探针（要求 `>=2` 份异构样本与修改前后交叉回归对比） |
+| `seal-mock` | 剥离敏感凭据并封存外部工具、MCP 或 CLI 的 I/O 录制夹具（固定输出受控 JSON，不支持 `--format markdown`） |
+| `verify-replay` | 离线回放核收工具调用参数与时序闭环（固定输出受控 JSON 收据，不支持 `--format markdown`） |
 | `render-report` | 将核收结果 JSON 渲染为结论前置的 Markdown 报告 |
 
 退出码约定：

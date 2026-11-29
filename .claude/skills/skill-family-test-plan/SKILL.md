@@ -48,11 +48,11 @@ description: 根据技能族本轮变更、业务承诺与既有证据制定有�
 ## 四、独立材料隔离与方案机器核验
 
 1. **真实访问隔离**：独立验收材料由验收持有方单独保管，严禁进入开发调试、提示词优化、公开示例或外部表达服务。仅换开新会话、换临时目录或不把答案放进命令行参数，都不构成有效隔离；隔离条件未满足时只暂停该项独立验收，不影响其他就绪条目的规划。
-2. **CLI 确定性校验与验收条件直接行为核查**：外部项目按“**在项目或环境中安装公开 npm 包 `skill-family-test`（提供 `sft` CLI）+ 在 AI 宿主安装 `skill-family-test` 插件**”双通道接入。当工作区或环境已安装公开 npm 包 `skill-family-test`（`pnpm add -D skill-family-test` 或 `npm install -D skill-family-test`）时，在交付结构化方案前运行以下命令核验分层覆盖、验收条目（`AC-*`）直接行为映射与设计原件摘要：
+2. **CLI 确定性校验与验收条件直接行为核查**：外部项目按“在项目或环境中安装公开 npm 包 `skill-family-test`（提供 `sft` CLI）+ 在 AI 宿主安装 `skill-family-test` 插件”双通道接入。已安装公开 npm 包 `skill-family-test`（`pnpm add -D skill-family-test` 或 `npm install -D skill-family-test`）时，在交付结构化方案前运行以下命令核验分层覆盖、验收条目（`AC-*`）直接行为映射与设计原件摘要：
    ```bash
    npx sft validate-plan --root /absolute/project/path --input test-plan.json --format markdown
    ```
-   每条声明的 `AC-*`（支持字符串编号或 `{ "id": "AC-1", "description": "...", "requireDirectBehavior": true }`）不得仅靠 `unit-mock` 模拟测试充数，应至少绑定一条具备真实行为验证层（如 `integration`、`e2e`、`cli-smoke`、`direct-behavior`，或显式标注 `verificationDepth: "direct"`）的测试项；需要将该项核查升级为硬阻断时，可追加 `--strict-ac-behavior`。若当前仅做纯文档规划且未安装 CLI，按上表逐条核对覆盖关系与停止条件后直接交付方案。达到约定覆盖范围与判据即停止，不向无关宿主或模型蔓延；获准的有限降级须写明原期待与实际差距，不得折算为虚构的实测成功率。
+   每条声明的 `AC-*`（支持字符串编号或 `{ "id": "AC-1", "description": "...", "requireDirectBehavior": true }`）不能只靠 `unit-mock` 模拟测试充数，至少要绑定一条具备真实行为验证层（如 `integration`、`e2e`、`cli-smoke`、`direct-behavior`，或显式标注 `verificationDepth: "direct"`）的测试项；需要将该项核查升级为硬阻断时，追加 `--strict-ac-behavior`。若当前仅做纯文档规划且未安装 CLI，按上表逐条核对覆盖关系与停止条件后直接交付方案。达到约定覆盖范围与判据即停止，不向无关宿主或模型蔓延；获准的有限降级须写明原期待与实际差距，不得折算为虚构的实测成功率。
 
 <!-- @feature TST001 @scenario S-001 S-003 -->
 <!-- @feature TST003 @scenario S-004 -->

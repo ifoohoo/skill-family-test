@@ -27,9 +27,10 @@ description: 按已接受的测试方案与明确授权组织真实测试执行�
 
 1. **退出码零不等于业务通过**：进程退出码为 `0`、JSON 结构合法或脚本正常结束，都不能单独证明业务达标。只要业务目标尚未完成，处置状态只能记为 `incomplete`（`verdict: not-evaluated`）；业务是否通过由原方案指定的领域验收人（`acceptor`）判读，“不适用”由原要求持有方（`owner`）给出范围依据。
 2. **可选测试显式跳过（`explicitly_skipped`）严禁冒充通过**：仅对 `optional: true` 且经维护者明确批准本轮跳过的可选测试，才允许生成 `explicitly_skipped` 记录，并必填批准人（`approvedBy`）、跳过原因（`reason`）、适用边界（`applicabilityBoundary`）、残余风险（`residualRisks`）与仍在兜底的基础必检门禁（`fallbackGates`）。跳过项的结论固定为 `not-evaluated`，**绝不计入 `passed`**；必选门禁严禁跳过。
-3. **结构化核收与可读摘要**：可用 `sft` CLI 校验证据文件摘要、生成收据并渲染结论前置的 Markdown 报告：
+3. **结构化核收、工具替身回放与可读摘要**：可用 `sft` CLI 校验证据文件摘要、生成收据并渲染结论前置的 Markdown 报告；涉及外部工具、MCP 或 CLI 替身回归时，可先用 `sft seal-mock` 脱敏封存夹具，再用 `sft verify-replay` 离线核收调用参数与时序（输出受控 JSON 收据）：
    ```bash
    npx sft record-run --root /absolute/project/path --input run-input.json --out receipt.json --format markdown
+   npx sft verify-replay --root /absolute/project/path --input replay-run.json --out replay-receipt.json
    ```
    存在缺证、失败、未执行或未覆盖的必测项时，整案保持未通过；补齐同一对象的缺项并经原判据核验后即停止，不把增量复测结果改名为完整门禁记录。获准的有限降级须如实记录预期差距与返工条件，不得写成“95% 实测成功率”。
 

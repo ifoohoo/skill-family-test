@@ -90,14 +90,16 @@ related_scenarios: [S-001, S-002, S-003]
 
 ## `sft` CLI 确定性校验与 `AC-*` 直接行为映射设计
 
-`packages/skill-family-test` 通过统一可执行入口 `sft`（退出码约定：`0` 核验通过、`1` 阻塞/门禁不通过、`2` 参数非法或路径越界违规）把上述方法规则落实为五项零网络确定性命令：
+`packages/skill-family-test` 通过统一可执行入口 `sft`（退出码约定：`0` 核验通过、`1` 阻塞/门禁不通过、`2` 参数非法或路径越界违规）把上述方法规则落实为七项零网络确定性命令：
 
 | 子命令 | 核心校验对象 | 关键防伪与直接行为规则 |
 | --- | --- | --- |
 | `sft validate-plan` | 测试方案结构、`bindings` 摘要、`acceptanceCriteria`（`US-033`） | 核对磁盘设计/需求原件 SHA-256 与方案一致，拒绝规划阶段预标 `passed`；区分真实行为层 `DIRECT_BEHAVIOR_LAYERS`（`integration`、`e2e`、`cli-smoke`、`direct-behavior`、`host`、`payload`、`scenario`、`acceptance` 或 `verificationDepth: "direct"`）与纯替身层 `MOCK_ONLY_LAYERS`（`unit-mock`、`mock`、`stub`）。对仅由模拟层覆盖的 `AC-*` 默认发出中文告警，传入 `--strict-ac-behavior` 或声明 `requireDirectBehavior: true` 时升级为 `mock_only_coverage` 硬阻断；`unit` 间接单测在未开启严格模式时保持向后兼容。 |
 | `sft record-run` | 测试执行结果与收据生成 | 隔离 `explicitly_skipped`（结论恒为 `not-evaluated`、`passed: false`）与 `orchestration_error`（环境未跑进被测产品），拒绝无有效判据或仅靠静态存在充当通过。 |
-| `sft invalidate-changed` | 变更前后文件摘要与判据版本 | 逐一比对测试项依赖文件的 SHA-256 与 `criterionVersion`，精准保留未受影响旧证、仅使受改动波及或原件被篡改的条目失效。 |
-| `sft eval-smoke` | 工程化前最小代表性样本集 | 强制至少 `2` 份结构/场景异构样本且校验修改前后交叉回归，防止针对新样本打硬编码补丁弄坏旧样本。 |
+| `sft invalidate-changed` | 变更前后文件摘要与判据版本 | 逐一比对测试项依赖文件的 SHA-256 与 `criterionVersion`，保留未受影响旧证，仅使受改动波及或原件被篡改的条目失效。 |
+| `sft eval-smoke` | 工程化前最小代表性样本集 | 要求至少 `2` 份结构/场景异构样本且校验修改前后交叉回归，防止针对新样本打硬编码补丁弄坏旧样本。 |
+| `sft seal-mock` | 外部工具 / MCP / CLI 录制夹具 | 剥离令牌密钥等敏感凭据，规范化入参并计算 `argsSha256`、`responseSha256` 与 `fixtureDigestSha256`（仅输出 JSON 夹具）。 |
+| `sft verify-replay` | 离线工具调用轨迹与封存夹具 | 零外部请求校验工具调用参数、时序及必选期望消费闭环，夹具篡改或参数失配立即失败关闭（仅输出 JSON 收据）。 |
 | `sft render-report` | 结构化核收结果 JSON | 确定性生成结论前置 Markdown 摘要，分栏展示实测通过、有效复用、可选显式跳过、环境未执行与产品失败，以及验收条件直接行为覆盖告警。 |
 
 ## 发布协作边界

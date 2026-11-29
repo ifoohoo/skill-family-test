@@ -2,7 +2,7 @@
 
 本插件面向多宿主智能体环境（OpenAI Codex、Claude Code、Kimi Code、Qoder、WorkBuddy / CodeBuddy 及 Antigravity），提供测试规划与执行核收两个协同技能入口，帮助技能族项目围绕本轮真实变更制定有边界的测试方案、安全复用未受影响的既有证据，并在授权范围内核收测试结果。插件本身不签发业务通过或发布批准，所有领域判读权仍归原责任方。
 
-当前公开插件版本由根目录 `VERSION` 定义（`0.2.4`）。
+当前公开插件版本由根目录 `VERSION` 定义（`0.2.5`）。
 
 ---
 
@@ -31,20 +31,20 @@
 
 1. **安装 AI 宿主插件**
 
-   在 Codex 中，使用以下命令从公开仓库固定标签 `skill-family-test-v0.2.4` 安装本插件：
+   在 Codex 中，使用以下命令从公开仓库固定标签 `skill-family-test-v0.2.5` 安装本插件：
 
    ```sh
-   codex plugin marketplace add ifoohoo/skill-family-test --ref skill-family-test-v0.2.4
+   codex plugin marketplace add ifoohoo/skill-family-test --ref skill-family-test-v0.2.5
    codex plugin add skill-family-test@skill-family-test
    ```
 
-   在 Claude Code、Kimi Code、Qoder 或 WorkBuddy / CodeBuddy 中，可按各宿主的插件市场或仓库安装命令指向同一公开仓库固定标签 `skill-family-test-v0.2.4`（对应读取 `.claude-plugin/plugin.json`、`.kimi-plugin/plugin.json`、`.qoder-plugin/plugin.json` 或 `.codebuddy-plugin/plugin.json`）。在 Google Antigravity 中，将固定版本仓库克隆至 `~/.gemini/config/plugins/skill-family-test`，宿主会自动识别根级 `plugin.json`。
+   在 Claude Code、Kimi Code、Qoder 或 WorkBuddy / CodeBuddy 中，按各宿主的插件安装命令指向同一公开仓库固定标签 `skill-family-test-v0.2.5`（分别读取 `.claude-plugin/plugin.json`、`.kimi-plugin/plugin.json`、`.qoder-plugin/plugin.json` 或 `.codebuddy-plugin/plugin.json`）。在 Google Antigravity 中，将固定版本仓库克隆至 `~/.gemini/config/plugins/skill-family-test`，宿主会自动识别根级 `plugin.json`。
 
-   安装并启用插件后，**当前已打开的会话不会自动热加载新入口**；请新开一个宿主会话后再调用两个测试技能。
+   安装并启用插件后，**当前已打开的会话不会自动加载新入口**；请新开一个宿主会话后再调用两个测试技能。
 
 2. **安装公开 npm 包 `skill-family-test`（提供 `sft` CLI）**
 
-   在需要执行确定性计划校验、收据核收、增量失效计算或防过拟合探针的项目或环境（Node.js `>=22.22.2 <23`）安装公开 npm 包：
+   在需要执行确定性计划校验、收据核收、增量失效计算、外部工具替身封存回放或防过拟合探针的项目环境（Node.js `>=22.22.2 <23`）中安装公开 npm 包：
 
    ```sh
    pnpm add -D skill-family-test
@@ -60,13 +60,16 @@
 2. **审阅与授权**：确认计划中的本次执行项、复用依据与可选跳过边界，对需要实际运行的检查命令给出明确授权。
 3. **执行与结果核收**：调用 `skill-family-test-run` 并指定输出路径，按计划组织运行、隔离编排异常与产品缺陷，输出结构化核收记录。
 
-安装公开 npm 包 `skill-family-test` 后，即可直接通过 `npx sft` 调用确定性 CLI 完成机器校验与报告渲染：
+安装公开 npm 包 `skill-family-test` 后，可直接通过 `npx sft` 调用确定性 CLI 完成机器校验、工具替身封存回放与报告渲染：
 
 ```sh
 npx sft validate-plan --root /absolute/project/path --input test-plan.json --format markdown
 npx sft record-run --root /absolute/project/path --input run-input.json --out receipt.json --format markdown
 npx sft invalidate-changed --root /absolute/project/path --input invalidation-manifest.json --format markdown
 npx sft eval-smoke --root /absolute/project/path --input smoke-suite.json --format markdown
+npx sft seal-mock --root /absolute/project/path --input raw-mock.json --out sealed-mock.json
+npx sft verify-replay --root /absolute/project/path --input replay-run.json --out replay-receipt.json
+npx sft render-report --root /absolute/project/path --input receipt.json --out report.md
 ```
 
 ---

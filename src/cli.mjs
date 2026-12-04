@@ -13,6 +13,7 @@ import { recordTestRun } from "./record-run.mjs";
 import { renderAcceptanceReport } from "./report.mjs";
 import { sealToolMockFixture, verifyToolReplayRun } from "./tool-mock-replay.mjs";
 import { validateTestPlan } from "./validate-plan.mjs";
+import { verifyVisualSignoff } from "./visual-signoff.mjs";
 
 const SFT_PACKAGE_VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -25,6 +26,7 @@ const SUPPORTED_SUBCOMMANDS = new Set([
   "eval-smoke",
   "seal-mock",
   "verify-replay",
+  "visual-signoff",
   "render-report",
 ]);
 
@@ -40,6 +42,7 @@ export const CLI_HELP_TEXT = `sft —— 技能族测试规划校验、运行收
   eval-smoke          运行工程化前最小代表性样本集探针（强制 ≥2 份异构样本并对比修改前后跨样本回归）
   seal-mock           脱敏并封存外部工具 / MCP / CLI I/O 录制夹具（绑定规范化参数与输出摘要）
   verify-replay       在不触碰外部系统的前提下离线回放校验工具调用序列与必选期望消费闭环
+  visual-signoff      核验前端源码实时摘要、双主题多视口全路由无遮罩 PNG 截帧与 DOM 真值探针
   render-report       将结构化核收结果渲染为结论前置的 Markdown 报告（支持 --out 落盘）
 
 选项：
@@ -48,9 +51,10 @@ export const CLI_HELP_TEXT = `sft —— 技能族测试规划校验、运行收
   --out, -o <relPath>    将结构化结果（或 Markdown 报告）写入项目根目录内的相对路径
   --format, -f <fmt>     输出格式：json（默认）或 markdown
   --json                 --format json 的便捷兼容开关（不能与 --format markdown 同时使用）
-  --strict-ac-behavior   在 validate-plan 中将验收条件仅靠 unit-mock 或无直接行为层覆盖的告警升级为硬阻断
-  --strict-recipe-free   在 eval-smoke 正式验收中禁止 recipeFree: false（夹带内部通关配方时直接阻断）
-  --version, -v          查看当前版本号
+  --strict-ac-behavior      在 validate-plan 中将验收条件仅靠 unit-mock 或无直接行为层覆盖的告警升级为硬阻断
+  --strict-recipe-free      在 eval-smoke 正式验收中禁止 recipeFree: false（夹带内部通关配方时直接阻断）
+  --require-expected-digest 在 visual-signoff 中强制要求输入提供非空 expectedUiSourceDigest（禁止空摘要跳过防漂移核验）
+  --version, -v             查看当前版本号
   --help, -h             查看本帮助说明
 `;
 
@@ -67,7 +71,7 @@ function consumeOptionValue(argv, index, flag) {
 }
 
 function parseCliArgs(argv) {
-  const args = { subcommand: null, input: null, root: null, out: null, format: "json", strictAcBehavior: false, strictRecipeFree: false, version: false, help: false };
+  const args = { subcommand: null, input: null, root: null, out: null, format: "json", strictAcBehavior: false, strictRecipeFree: false, requireExpectedDigest: false, version: false, help: false };
   let explicitFormat = null;
   let hasJsonFlag = false;
   for (let i = 0; i < argv.length; i += 1) {
@@ -80,6 +84,8 @@ function parseCliArgs(argv) {
       args.strictAcBehavior = true;
     } else if (token === "--strict-recipe-free") {
       args.strictRecipeFree = true;
+    } else if (token === "--require-expected-digest") {
+      args.requireExpectedDigest = true;
     } else if (token === "--json") {
       hasJsonFlag = true;
     } else if (token === "--input" || token === "-i") {
@@ -201,7 +207,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     if (!args.subcommand || !SUPPORTED_SUBCOMMANDS.has(args.subcommand)) {
       throw createSftError(
         SFT_ERROR_CODES.INVALID_ARGS,
-        `未知的子命令 "${String(args.subcommand ?? "")}"；可用子命令为 validate-plan、record-run、invalidate-changed、eval-smoke、seal-mock、verify-replay、render-report。`,
+        `未知的子命令 "${String(args.subcommand ?? "")}"；可用子命令为 validate-plan、record-run、invalidate-changed、eval-smoke、seal-mock、verify-replay、visual-signoff、render-report。`,
       );
     }
     if ((args.subcommand === "seal-mock" || args.subcommand === "verify-replay") && args.format === "markdown") {
@@ -247,6 +253,15 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     } else if (args.subcommand === "verify-replay") {
       result = verifyToolReplayRun(inputData);
       passed = result.passed;
+      if (args.out) {
+        await writeContainedJsonAtomic(effectiveRoot, args.out, result);
+      }
+    } else if (args.subcommand === "visual-signoff") {
+      result = await verifyVisualSignoff(inputData, {
+        root: effectiveRoot,
+        requireExpectedDigest: args.requireExpectedDigest,
+      });
+      passed = result.ok;
       if (args.out) {
         await writeContainedJsonAtomic(effectiveRoot, args.out, result);
       }

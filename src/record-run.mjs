@@ -25,6 +25,15 @@ const ALLOWED_DISPOSITIONS = new Set([
 const ALLOWED_VERDICTS = new Set(["passed", "failed", "not-evaluated"]);
 const ALLOWED_FAILURE_KINDS = new Set(["orchestration_error", "product_failure"]);
 
+function extractExecutionTelemetry(raw) {
+  const extra = {};
+  if (typeof raw?.executionMode === "string") extra.executionMode = raw.executionMode;
+  if (raw?.stats && typeof raw.stats === "object" && !Array.isArray(raw.stats)) extra.stats = raw.stats;
+  if (Array.isArray(raw?.observedBoundaries)) extra.observedBoundaries = raw.observedBoundaries;
+  if (Array.isArray(raw?.stubSignatureHits)) extra.stubSignatureHits = raw.stubSignatureHits;
+  return extra;
+}
+
 async function checkEvidenceRef(ref, label, root, findings, itemId) {
   if (!ref || typeof ref !== "object") {
     findings.push({ code: SFT_ERROR_CODES.RECEIPT_INVALID, itemId, message: `${label} 必须是包含 path 与 sha256 的文件引用对象。` });
@@ -243,8 +252,49 @@ export async function recordTestRun(runInput, { root = null, outPath = null } = 
         });
       }
       const rawVerdict = ALLOWED_VERDICTS.has(raw.verdict) ? raw.verdict : undefined;
-      const verdict = rawVerdict ?? (raw.businessComplete === true && raw.exitCode === 0 ? "passed" : "failed");
-      if (verdict === "passed") {
+      let verdict = rawVerdict ?? (raw.businessComplete === true && raw.exitCode === 0 ? "passed" : "failed");
+      const wantsPass = raw.verdict === "passed" || raw.passed === true || verdict === "passed";
+      let statsInvalidated = false;
+
+      if (raw.stats && typeof raw.stats === "object" && !Array.isArray(raw.stats) && wantsPass) {
+        const reasons = [];
+        if (typeof raw.stats.skipped === "number" && raw.stats.skipped > 0) {
+          reasons.push(`stats.skipped=${raw.stats.skipped}（存在暗中跳过的用例，可选跳过必须独立登记为 optional: true 的 explicitly_skipped 条目）`);
+        }
+        if (raw.stats.assertions === 0) {
+          reasons.push("stats.assertions=0（零断言空跑不能充当测试通过）");
+        }
+        if (typeof raw.stats.failed === "number" && raw.stats.failed > 0) {
+          reasons.push(`stats.failed=${raw.stats.failed}（存在失败子项）`);
+        }
+        if (reasons.length > 0) {
+          statsInvalidated = true;
+          findings.push({
+            code: SFT_ERROR_CODES.RECEIPT_INVALID,
+            itemId: id,
+            message: `测试项 "${id}" 拦截伪通过：${reasons.join("；")}，严禁生成通过收据。`,
+          });
+        }
+      }
+
+      if (raw.executionMode === "live-unmocked" && wantsPass) {
+        const hasStubHits = Array.isArray(raw.stubSignatureHits) && raw.stubSignatureHits.length > 0;
+        const hasNonLiveBoundary = Array.isArray(raw.observedBoundaries) && raw.observedBoundaries.some((b) => b?.mode === "stub" || b?.mode === "replay");
+        if (hasStubHits || hasNonLiveBoundary) {
+          statsInvalidated = true;
+          findings.push({
+            code: SFT_ERROR_CODES.RECEIPT_INVALID,
+            itemId: id,
+            message: `测试项 "${id}" 声明 executionMode="live-unmocked"，但实际命中假桩特征或观测到 stub/replay 边界，严禁冒充真机通过收据。`,
+          });
+        }
+      }
+
+      if (statsInvalidated) {
+        verdict = (raw.stats?.failed ?? 0) > 0 ? "failed" : "not-evaluated";
+        if (verdict === "failed") failedIds.push(id);
+        else openIds.push(id);
+      } else if (verdict === "passed") {
         if (!raw.acceptedBy || evidence.length === 0) {
           findings.push({ code: SFT_ERROR_CODES.RECEIPT_INVALID, itemId: id, message: `已执行通过项 "${id}" 必须提供原领域验收人 acceptedBy 及至少一份可核验的 evidence 文件引用。` });
         }
@@ -257,14 +307,15 @@ export async function recordTestRun(runInput, { root = null, outPath = null } = 
       normalizedItems.push({
         id,
         requirementId: raw.requirementId ?? id,
-        disposition: verdict === "failed" ? "failed" : "executed",
+        disposition: verdict === "failed" ? "failed" : statsInvalidated ? "incomplete" : "executed",
         failureKind: verdict === "failed" ? (ALLOWED_FAILURE_KINDS.has(raw.failureKind) ? raw.failureKind : "product_failure") : null,
         verdict,
         passed: verdict === "passed",
         acceptedBy: raw.acceptedBy ?? null,
         exitCode: raw.exitCode ?? null,
-        businessComplete: raw.businessComplete ?? (verdict === "passed"),
+        businessComplete: statsInvalidated ? false : (raw.businessComplete ?? (verdict === "passed")),
         reason: raw.reason ?? null,
+        ...extractExecutionTelemetry(raw),
         evidence,
       });
       continue;
@@ -298,6 +349,7 @@ export async function recordTestRun(runInput, { root = null, outPath = null } = 
         passed: true,
         acceptedBy: raw.acceptedBy ?? null,
         reason: raw.reason ?? null,
+        ...extractExecutionTelemetry(raw),
         evidence,
       });
       continue;
@@ -314,6 +366,7 @@ export async function recordTestRun(runInput, { root = null, outPath = null } = 
       passed: false,
       acceptedBy: raw.acceptedBy ?? null,
       reason: raw.reason ?? null,
+      ...extractExecutionTelemetry(raw),
       evidence,
     });
   }

@@ -181,9 +181,46 @@ export function renderAcceptanceReport(payload) {
       .replace("{{detailSections}}", sections.length > 0 ? `${sections.join("\n")}\n` : "");
   }
 
+  if (payload.kind === "skill-family-test.visual-signoff-receipt") {
+    if (
+      typeof payload.ok !== "boolean" ||
+      typeof payload.actualUiSourceDigest !== "string" ||
+      typeof payload.frameCount !== "number" ||
+      !Array.isArray(payload.findings)
+    ) {
+      throw createSftError(SFT_ERROR_CODES.INVALID_ARGS, "renderAcceptanceReport 收到的 visual-signoff-receipt 对象缺少必需字段。");
+    }
+    const verifiedFrames = Array.isArray(payload.verifiedFrames) ? payload.verifiedFrames : null;
+    const semanticExposureTotal = verifiedFrames
+      ? verifiedFrames.reduce((sum, f) => sum + (Number.isInteger(f?.semanticExposureViolations) ? f.semanticExposureViolations : 0), 0)
+      : 0;
+    const htmlAddressingTotal = verifiedFrames
+      ? verifiedFrames.reduce((sum, f) => sum + (Number.isInteger(f?.htmlAddressingViolations) ? f.htmlAddressingViolations : 0), 0)
+      : 0;
+    const lines = [
+      "# 终版视觉签收门禁核验摘要",
+      "",
+      `- **签收结论**：${payload.ok ? "通过（终版源码哈希对齐，全主题/全视口/全路由无遮罩截图、G17 主视觉业务名称与改动因果及 HTML 机器寻址保留、DOM 真值核验全部达标）" : "未通过（存在源码过期、矩阵缺帧、遮罩/几何违规、G17 主视觉裸主键与路径裸露或 HTML data-* 寻址丢失、或 DOM 真值失配）"}`,
+      `- **前端源码实时摘要**：\`${payload.actualUiSourceDigest}\``,
+      `- **核验帧数与探针数**：共 ${payload.frameCount} 帧，${payload.probeCount ?? 0} 条 DOM 真值探针`,
+      ...(verifiedFrames ? [`- **G17 语义与机器寻址统计**：主视觉语义裸露违规 ${semanticExposureTotal} 项，HTML \`data-*\` 寻址缺失违规 ${htmlAddressingTotal} 项`] : []),
+      `- **收据摘要**：\`${payload.receiptDigest ?? "未生成"}\``,
+      ...(payload.findings.length > 0
+        ? [
+            "",
+            "## 阻断发现",
+            "",
+            ...payload.findings.map((f) => `- [${f.code}]${f.reasonCode ? `（\`${f.reasonCode}\`）` : ""} ${f.message}`),
+          ]
+        : []),
+      "",
+    ];
+    return lines.join("\n");
+  }
+
   throw createSftError(
     SFT_ERROR_CODES.INVALID_ARGS,
-    "无法识别输入结果的报告类型或缺少必需字段；请传入 validate-plan、record-run、invalidate-changed 或 eval-smoke 生成的结构化 JSON 结果。",
+    "无法识别输入结果的报告类型或缺少必需字段；请传入 validate-plan、record-run、invalidate-changed、eval-smoke 或 visual-signoff 生成的结构化 JSON 结果。",
     { kind: payload.kind ?? null },
   );
 }

@@ -21,5 +21,6 @@ export {
   verifyToolMockFixtureSeal,
   verifyToolReplayRun,
 } from "./tool-mock-replay.mjs";
+export { VISUAL_SIGNOFF_RECEIPT_KIND, verifyVisualSignoff } from "./visual-signoff.mjs";
 export { ACCEPTANCE_REPORT_TEMPLATE, renderAcceptanceReport } from "./report.mjs";
 export { CLI_HELP_TEXT, runCli } from "./cli.mjs";

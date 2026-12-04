@@ -9,6 +9,137 @@ import {
   SHA256_HEX_REGEX,
 } from "./fs-utils.mjs";
 import { validateContractByDefinition } from "./schema-validator.mjs";
+import { TOOL_MOCK_FIXTURE_KIND, verifyToolMockFixtureSeal } from "./tool-mock-replay.mjs";
+
+const DEFAULT_CASSETTE_MAX_AGE_DAYS = 30;
+const MS_PER_DAY = 86400 * 1000;
+
+function resolveCliVersionMatch(entryId, cassette, cassetteRel, parsedCassette, currentCliVersions) {
+  if (!currentCliVersions || typeof currentCliVersions !== "object") return null;
+  const entries = Object.entries(currentCliVersions);
+  if (entries.length === 0) return null;
+  if (typeof cassette.tool === "string" && Object.hasOwn(currentCliVersions, cassette.tool)) {
+    return { tool: cassette.tool, expectedVersion: currentCliVersions[cassette.tool] };
+  }
+  if (Object.hasOwn(currentCliVersions, entryId)) {
+    return { tool: entryId, expectedVersion: currentCliVersions[entryId] };
+  }
+  for (const [tool, expectedVersion] of entries) {
+    if (
+      (typeof cassette.cliVersion === "string" && (cassette.cliVersion.startsWith(`${tool}@`) || cassette.cliVersion.startsWith(`${tool}/`))) ||
+      parsedCassette?.targetSkillId === tool ||
+      parsedCassette?.interactions?.some((it) => it?.toolName === tool) ||
+      new RegExp(`(^|[^a-z0-9])${tool.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i").test(cassetteRel)
+    ) {
+      return { tool, expectedVersion };
+    }
+  }
+  if (entries.length === 1) {
+    const [tool, expectedVersion] = entries[0];
+    return { tool, expectedVersion };
+  }
+  return null;
+}
+
+async function checkCassetteFreshness(id, cassette, currentCliVersions, root, nowMs) {
+  const cassetteRel = normalizeRelativePath(cassette?.path ?? "", `cassette(${id}).path`);
+  if (!root) {
+    throw createSftError(
+      SFT_ERROR_CODES.INVALID_ARGS,
+      `测试项 "${id}" 引用了 cassette 录制包 "${cassetteRel}"，必须同时传入 --root <项目根目录> 以核验磁盘摘要与保鲜期。`,
+      { itemId: id, path: cassetteRel },
+    );
+  }
+  if (!SHA256_HEX_REGEX.test(String(cassette?.sha256 ?? ""))) {
+    return {
+      stale: true,
+      path: cassetteRel,
+      reason: `录制包 "${cassetteRel}" 缺少合法的 64 位 sha256 摘要，已失效，必须重新真机录制或封存。`,
+    };
+  }
+  let actual;
+  try {
+    actual = await readContainedBytesAndDigest(root, cassetteRel, "cassette");
+  } catch {
+    return {
+      stale: true,
+      path: cassetteRel,
+      reason: `录制包 "${cassetteRel}" 在磁盘上不存在或存在安全风险，无法继续回放复用，必须重新录制。`,
+    };
+  }
+  if (actual.sha256 !== cassette.sha256) {
+    return {
+      stale: true,
+      path: cassetteRel,
+      reason: `录制包 "${cassetteRel}" 磁盘实际摘要与清单记录不一致（已被修改或覆盖），已标为 cassette_stale。`,
+    };
+  }
+
+  let parsedCassette = null;
+  try {
+    const candidate = JSON.parse(actual.bytes.toString("utf8"));
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      parsedCassette = candidate;
+      if (candidate.kind === TOOL_MOCK_FIXTURE_KIND) {
+        verifyToolMockFixtureSeal(candidate);
+      }
+    }
+  } catch (err) {
+    if (err?.code === SFT_ERROR_CODES.DIGEST_TAMPERED) {
+      return {
+        stale: true,
+        path: cassetteRel,
+        reason: `录制包 "${cassetteRel}" 封存校验未通过（${err.message}），已标为 cassette_stale。`,
+      };
+    }
+  }
+
+  if (parsedCassette?.cliVersion && cassette.cliVersion && parsedCassette.cliVersion !== cassette.cliVersion) {
+    return {
+      stale: true,
+      path: cassetteRel,
+      reason: `录制包 "${cassetteRel}" 内部记录 cliVersion="${parsedCassette.cliVersion}" 与清单声明 "${cassette.cliVersion}" 不一致，已过期失效。`,
+    };
+  }
+  if (parsedCassette?.protocolFingerprint && cassette.protocolFingerprint && parsedCassette.protocolFingerprint !== cassette.protocolFingerprint) {
+    return {
+      stale: true,
+      path: cassetteRel,
+      reason: `录制包 "${cassetteRel}" 协议指纹 protocolFingerprint 发生漂移，已标为 cassette_stale。`,
+    };
+  }
+
+  const recordedMs = Date.parse(cassette.recordedAt);
+  const maxAgeDays = typeof cassette.maxAgeDays === "number" ? cassette.maxAgeDays : DEFAULT_CASSETTE_MAX_AGE_DAYS;
+  if (!Number.isFinite(recordedMs)) {
+    return {
+      stale: true,
+      path: cassetteRel,
+      reason: `录制包 "${cassetteRel}" 的 recordedAt="${String(cassette.recordedAt)}" 不是合法时间格式，无法确认保鲜期。`,
+    };
+  }
+  if (nowMs - recordedMs > maxAgeDays * MS_PER_DAY) {
+    const ageDays = Math.floor((nowMs - recordedMs) / MS_PER_DAY);
+    return {
+      stale: true,
+      path: cassetteRel,
+      reason: `录制包 "${cassetteRel}" 录制于 ${ageDays} 天前，已超过保鲜上限 ${maxAgeDays} 天（cassette_stale），必须重新真机校准并封存。`,
+    };
+  }
+
+  if (currentCliVersions && cassette.cliVersion) {
+    const match = resolveCliVersionMatch(id, cassette, cassetteRel, parsedCassette, currentCliVersions);
+    if (match && match.expectedVersion !== cassette.cliVersion) {
+      return {
+        stale: true,
+        path: cassetteRel,
+        reason: `外部工具 "${match.tool}" 当前版本已升级为 "${match.expectedVersion}"，与录制包记录版本 "${cassette.cliVersion}" 不一致（cassette_stale），必须重新录制。`,
+      };
+    }
+  }
+
+  return { stale: false, path: cassetteRel };
+}
 
 async function resolveCurrentMap(baselineMap, currentFiles, trackedPaths, root) {
   const resolved = new Map();
@@ -44,7 +175,8 @@ async function resolveCurrentMap(baselineMap, currentFiles, trackedPaths, root) 
   return resolved;
 }
 
-export async function invalidateChangedTests(manifestInput, { root = null } = {}) {
+export async function invalidateChangedTests(manifestInput, { root = null, now = null } = {}) {
+  const nowMs = now !== null ? (typeof now === "number" ? now : Date.parse(now)) : Date.now();
   if (!manifestInput || typeof manifestInput !== "object" || Array.isArray(manifestInput)) {
     throw createSftError(SFT_ERROR_CODES.INVALIDATION_FAILED, "增量失效计算输入必须是 JSON 对象。");
   }
@@ -168,6 +300,27 @@ export async function invalidateChangedTests(manifestInput, { root = null } = {}
         invalidatedByFiles: [tamperedEvidencePath],
       });
       continue;
+    }
+
+    if (entry?.cassette) {
+      const cassetteResult = await checkCassetteFreshness(
+        id,
+        entry.cassette,
+        manifestInput.currentCliVersions,
+        root,
+        nowMs,
+      );
+      if (cassetteResult.stale) {
+        invalidatedIds.push(id);
+        items.push({
+          id,
+          status: "invalidated",
+          reasonCode: "cassette_stale",
+          reason: cassetteResult.reason,
+          invalidatedByFiles: [cassetteResult.path],
+        });
+        continue;
+      }
     }
 
     const deps = Array.isArray(entry?.dependsOnFiles) ? entry.dependsOnFiles.filter((p) => typeof p === "string" && p.trim() !== "") : [];

@@ -190,6 +190,46 @@ export function sealToolMockFixture(input) {
     redactionApplied: true,
     interactions,
   };
+  if (input.recordedAt !== undefined) {
+    if (typeof input.recordedAt !== "string" || !input.recordedAt.trim() || !Number.isFinite(Date.parse(input.recordedAt))) {
+      throw createSftError(
+        SFT_ERROR_CODES.INVALID_ARGS,
+        `工具替身夹具 "${fixtureId}" 的 recordedAt 必须是合法的时间戳字符串（如 ISO-8601）。`,
+        { fixtureId, recordedAt: input.recordedAt },
+      );
+    }
+    unsigned.recordedAt = input.recordedAt.trim();
+  }
+  if (input.cliVersion !== undefined) {
+    if (typeof input.cliVersion !== "string" || !input.cliVersion.trim()) {
+      throw createSftError(
+        SFT_ERROR_CODES.INVALID_ARGS,
+        `工具替身夹具 "${fixtureId}" 的 cliVersion 必须是非空字符串。`,
+        { fixtureId },
+      );
+    }
+    unsigned.cliVersion = redactMockSecrets(input.cliVersion.trim());
+  }
+  if (input.protocolFingerprint !== undefined) {
+    if (typeof input.protocolFingerprint !== "string" || !input.protocolFingerprint.trim()) {
+      throw createSftError(
+        SFT_ERROR_CODES.INVALID_ARGS,
+        `工具替身夹具 "${fixtureId}" 的 protocolFingerprint 必须是非空字符串。`,
+        { fixtureId },
+      );
+    }
+    unsigned.protocolFingerprint = redactMockSecrets(input.protocolFingerprint.trim());
+  }
+  if (input.maxAgeDays !== undefined) {
+    if (typeof input.maxAgeDays !== "number" || !Number.isFinite(input.maxAgeDays) || input.maxAgeDays < 0) {
+      throw createSftError(
+        SFT_ERROR_CODES.INVALID_ARGS,
+        `工具替身夹具 "${fixtureId}" 的 maxAgeDays 必须是非负有限数字。`,
+        { fixtureId, maxAgeDays: input.maxAgeDays },
+      );
+    }
+    unsigned.maxAgeDays = input.maxAgeDays;
+  }
   const fixtureDigestSha256 = digestDocument(unsigned);
   return {
     ...unsigned,
@@ -212,7 +252,11 @@ export function verifyToolMockFixtureSeal(fixture) {
     typeof fixture.targetSkillId !== "string" ||
     !fixture.targetSkillId.trim() ||
     typeof fixture.description !== "string" ||
-    redactMockSecrets(fixture.description) !== fixture.description
+    redactMockSecrets(fixture.description) !== fixture.description ||
+    (fixture.recordedAt !== undefined && (typeof fixture.recordedAt !== "string" || !Number.isFinite(Date.parse(fixture.recordedAt)))) ||
+    (fixture.cliVersion !== undefined && (typeof fixture.cliVersion !== "string" || !fixture.cliVersion.trim() || redactMockSecrets(fixture.cliVersion) !== fixture.cliVersion)) ||
+    (fixture.protocolFingerprint !== undefined && (typeof fixture.protocolFingerprint !== "string" || !fixture.protocolFingerprint.trim() || redactMockSecrets(fixture.protocolFingerprint) !== fixture.protocolFingerprint)) ||
+    (fixture.maxAgeDays !== undefined && (typeof fixture.maxAgeDays !== "number" || !Number.isFinite(fixture.maxAgeDays) || fixture.maxAgeDays < 0))
   ) {
     throw createSftError(
       SFT_ERROR_CODES.DIGEST_TAMPERED,

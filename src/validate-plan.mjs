@@ -4,6 +4,7 @@
 import { createSftError, SFT_ERROR_CODES } from "./errors.mjs";
 import { normalizeRelativePath, readContainedBytesAndDigest, SHA256_HEX_REGEX, sha256Hex } from "./fs-utils.mjs";
 import { hasMatchingReuseFactors, REUSE_KEYS, validateContractByDefinition } from "./schema-validator.mjs";
+import { verifyToolMockFixtureSeal } from "./tool-mock-replay.mjs";
 
 const STAGE_MAP = Object.freeze({
   "development-baseline": "development-baseline",
@@ -42,6 +43,225 @@ const DIRECT_BEHAVIOR_LAYERS = new Set([
 ]);
 const MOCK_ONLY_LAYERS = new Set(["unit-mock", "mock", "stub"]);
 const VALID_VERIFICATION_DEPTHS = new Set(["direct", "indirect", "mock"]);
+const STUB_SIGNATURES = Object.freeze([
+  "startMockLoopbackLlmServer",
+  "fake-claude",
+  "mock-codex",
+  "mock-kimi",
+  "mock-dsh",
+  "mockRunner",
+  "stubRunner",
+  "fakeCli",
+]);
+const SELF_EXEMPTION_IDENTITIES = new Set(["agent", "self", "ai"]);
+
+function extractEntryFilePaths(entryText) {
+  if (typeof entryText !== "string" || entryText.trim() === "") return [];
+  const results = new Set();
+  const re = /(?:^|[\s"'=])((?:\.\/)?(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:mjs|cjs|js|ts|mts|cts))(?=$|[\s"'])/g;
+  let match;
+  while ((match = re.exec(entryText)) !== null) {
+    const raw = match[1];
+    if (!raw || raw.startsWith("/") || raw.includes("..")) continue;
+    try {
+      results.add(normalizeRelativePath(raw, "entry"));
+    } catch {
+      // 忽略无法规范化的路径片段
+    }
+  }
+  return [...results];
+}
+
+async function scanEntryStubSignatures(entryText, root) {
+  if (!root || typeof entryText !== "string") return { scannedFiles: [], matchedSignatures: [] };
+  const candidates = extractEntryFilePaths(entryText);
+  const scannedFiles = [];
+  const matched = new Set();
+  for (const relPath of candidates) {
+    try {
+      const loaded = await readContainedBytesAndDigest(root, relPath, "entry");
+      scannedFiles.push(relPath);
+      const source = loaded.bytes.toString("utf8");
+      for (const sig of STUB_SIGNATURES) {
+        if (source.includes(sig)) {
+          matched.add(sig);
+        }
+      }
+    } catch {
+      // entry 中引用的命令或虚拟路径在磁盘不存在时静默跳过，仅检查真实存在的仓库测试文件
+    }
+  }
+  return { scannedFiles, matchedSignatures: [...matched] };
+}
+
+function isSelfExemption(authorizedBy, criterionHolder) {
+  if (typeof authorizedBy !== "string" || authorizedBy.trim() === "") return true;
+  const authNorm = authorizedBy.trim().toLowerCase();
+  if (SELF_EXEMPTION_IDENTITIES.has(authNorm)) return true;
+  if (typeof criterionHolder === "string" && criterionHolder.trim() !== "") {
+    if (authNorm === criterionHolder.trim().toLowerCase()) return true;
+  }
+  return false;
+}
+
+async function verifySealedReplayRef(ref, label, itemId, root, findings) {
+  if (!ref || typeof ref !== "object" || typeof ref.path !== "string" || !SHA256_HEX_REGEX.test(String(ref.sha256 ?? ""))) {
+    return false;
+  }
+  const relPath = normalizeRelativePath(ref.path, `${label}.path`);
+  if (!root) {
+    throw createSftError(
+      SFT_ERROR_CODES.INVALID_ARGS,
+      `${label} 引用了封存回放夹具 "${relPath}"，必须同时传入 --root <项目根目录> 以核验摘要与封存结构。`,
+      { field: label, path: relPath },
+    );
+  }
+  try {
+    const actual = await readContainedBytesAndDigest(root, relPath, label);
+    if (actual.sha256 !== ref.sha256) {
+      pushFinding(
+        findings,
+        SFT_ERROR_CODES.DIGEST_TAMPERED,
+        itemId,
+        `${label}（"${relPath}"）的磁盘实际摘要与计划绑定摘要不一致；请刷新封存回放夹具绑定。`,
+        { path: relPath, expectedSha256: ref.sha256, actualSha256: actual.sha256 },
+      );
+      return false;
+    }
+    const parsed = JSON.parse(actual.bytes.toString("utf8"));
+    verifyToolMockFixtureSeal(parsed);
+    return true;
+  } catch (err) {
+    pushFinding(findings, err.code ?? SFT_ERROR_CODES.DIGEST_TAMPERED, itemId, `${label} 核验失败：${err.message}`, err.details);
+    return false;
+  }
+}
+
+async function verifyReceiptRef(ref, label, itemId, root, findings, { requireLiveUnmocked = false } = {}) {
+  if (!ref || typeof ref !== "object" || typeof ref.path !== "string" || !SHA256_HEX_REGEX.test(String(ref.sha256 ?? ""))) {
+    return { valid: false, checked: false };
+  }
+  const relPath = normalizeRelativePath(ref.path, `${label}.path`);
+  if (!root) {
+    throw createSftError(
+      SFT_ERROR_CODES.INVALID_ARGS,
+      `${label} 引用了磁盘收据文件 "${relPath}"，必须同时传入 --root <项目根目录> 以核验实际 SHA-256 摘要与通过结论。`,
+      { field: label, path: relPath },
+    );
+  }
+  let actual;
+  try {
+    actual = await readContainedBytesAndDigest(root, relPath, label);
+  } catch (err) {
+    pushFinding(findings, err.code ?? SFT_ERROR_CODES.IO_CONTAINMENT, itemId, err.message, err.details);
+    return { valid: false, checked: true };
+  }
+  if (actual.sha256 !== ref.sha256) {
+    pushFinding(
+      findings,
+      SFT_ERROR_CODES.DIGEST_TAMPERED,
+      itemId,
+      `${label}（"${relPath}"）的磁盘实际摘要与声明不一致；禁止使用篡改或过期的收据。`,
+      { path: relPath, expectedSha256: ref.sha256, actualSha256: actual.sha256 },
+    );
+    return { valid: false, checked: true };
+  }
+  let doc;
+  try {
+    doc = JSON.parse(actual.bytes.toString("utf8"));
+  } catch (err) {
+    pushFinding(findings, SFT_ERROR_CODES.RECEIPT_INVALID, itemId, `${label}（"${relPath}"）不是合法的 JSON 收据：${err.message}。`, { path: relPath });
+    return { valid: false, checked: true };
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+    pushFinding(findings, SFT_ERROR_CODES.RECEIPT_INVALID, itemId, `${label}（"${relPath}"）必须是 JSON 对象收据。`, { path: relPath });
+    return { valid: false, checked: true };
+  }
+
+  const nonPassDispositions = new Set(["explicitly_skipped", "not_executed", "failed", "incomplete", "uncovered"]);
+  if (Array.isArray(doc.items)) {
+    const hasExplicitAnchor = typeof ref.anchor === "string" && ref.anchor.trim() !== "";
+    const targetId = hasExplicitAnchor ? ref.anchor.trim() : itemId;
+    const matched = doc.items.find((it) => it && typeof it === "object" && it.id === targetId);
+    if (!matched && hasExplicitAnchor) {
+      pushFinding(
+        findings,
+        requireLiveUnmocked ? SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED : SFT_ERROR_CODES.RECEIPT_INVALID,
+        itemId,
+        `${label}（"${relPath}"）中未找到显式指定的锚点条目 "${targetId}"，禁止回退到整包其他通过条目冒充有效收据。`,
+        { reasonCode: "receipt_anchor_not_found", path: relPath, anchor: targetId },
+      );
+      return { valid: false, checked: true };
+    }
+    if (matched) {
+      const badDisp = nonPassDispositions.has(matched.disposition);
+      const isPass = (matched.verdict === "passed" || matched.passed === true) && !badDisp && matched.verdict !== "failed" && matched.verdict !== "not-evaluated" && matched.passed !== false;
+      if (!isPass || doc.ok === false) {
+        pushFinding(
+          findings,
+          requireLiveUnmocked ? SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED : SFT_ERROR_CODES.RECEIPT_INVALID,
+          itemId,
+          `${label}（"${relPath}"）中条目 "${targetId}" 并非真实通过结论（disposition=${String(matched.disposition)}，verdict=${String(matched.verdict)}），禁止冒充有效收据。`,
+          { path: relPath, targetId },
+        );
+        return { valid: false, checked: true };
+      }
+      if (requireLiveUnmocked) {
+        const hasMockOrReplayBoundary = Array.isArray(matched.observedBoundaries) && matched.observedBoundaries.some((b) => b?.mode === "stub" || b?.mode === "replay");
+        const hasStubHits = Array.isArray(matched.stubSignatureHits) && matched.stubSignatureHits.length > 0;
+        if (matched.executionMode === "mock" || matched.executionMode === "sealed-replay" || hasStubHits || (hasMockOrReplayBoundary && matched.executionMode !== "live-unmocked")) {
+          pushFinding(
+            findings,
+            SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED,
+            itemId,
+            `${label}（"${relPath}"）中条目 "${targetId}" 属于 mock 或回放运行而非 live-unmocked 真机直连，不能充当真机首测资格收据。`,
+            { path: relPath, targetId },
+          );
+          return { valid: false, checked: true };
+        }
+      }
+      return { valid: true, checked: true };
+    }
+    const anyPassedItem = doc.items.some((it) => it && typeof it === "object" && !nonPassDispositions.has(it.disposition) && (it.verdict === "passed" || it.passed === true));
+    if (doc.ok !== true || !anyPassedItem) {
+      pushFinding(
+        findings,
+        requireLiveUnmocked ? SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED : SFT_ERROR_CODES.RECEIPT_INVALID,
+        itemId,
+        `${label}（"${relPath}"）整包未达到 ok: true 且无真实通过条目（可能是失败或全部跳过），禁止作为有效历史收据引用。`,
+        { path: relPath },
+      );
+      return { valid: false, checked: true };
+    }
+    if (requireLiveUnmocked) {
+      const onlyMockOrReplay = doc.items.every((it) => it?.executionMode === "mock" || it?.executionMode === "sealed-replay");
+      if (onlyMockOrReplay) {
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED,
+          itemId,
+          `${label}（"${relPath}"）仅包含 mock 或 sealed-replay 条目，不构成 live-unmocked 真机合格收据。`,
+          { path: relPath },
+        );
+        return { valid: false, checked: true };
+      }
+    }
+    return { valid: true, checked: true };
+  }
+
+  const wholeOk = doc.ok === true || (doc.ok !== false && (doc.verdict === "passed" || doc.passed === true));
+  if (!wholeOk || (requireLiveUnmocked && (doc.executionMode === "mock" || doc.executionMode === "sealed-replay"))) {
+    pushFinding(
+      findings,
+      requireLiveUnmocked ? SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED : SFT_ERROR_CODES.RECEIPT_INVALID,
+      itemId,
+      `${label}（"${relPath}"）未确认整包 ok: true${requireLiveUnmocked ? " 且为真机非 mock 运行" : ""}，禁止作为有效收据引用。`,
+      { path: relPath },
+    );
+    return { valid: false, checked: true };
+  }
+  return { valid: true, checked: true };
+}
 
 function normalizeDeclaredCriteria(rawCriteria, findings) {
   if (rawCriteria === undefined || rawCriteria === null) return [];
@@ -59,7 +279,7 @@ function normalizeDeclaredCriteria(rawCriteria, findings) {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, `acceptanceCriteria[${idx}] 不能为空字符串。`);
         continue;
       }
-      record = { id, description: null, requireDirectBehavior: null, structured: false };
+      record = { id, description: null, requireDirectBehavior: null, requiresLiveQualification: false, structured: false };
     } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
       const id = typeof entry.id === "string" ? entry.id.trim() : "";
       if (!id) {
@@ -73,6 +293,7 @@ function normalizeDeclaredCriteria(rawCriteria, findings) {
         id,
         description: typeof entry.description === "string" ? entry.description : null,
         requireDirectBehavior: typeof entry.requireDirectBehavior === "boolean" ? entry.requireDirectBehavior : null,
+        requiresLiveQualification: entry.requiresLiveQualification === true,
         structured: true,
       };
     } else {
@@ -89,10 +310,16 @@ function normalizeDeclaredCriteria(rawCriteria, findings) {
   return normalized;
 }
 
-function classifyItemBehaviorDepth(item, layer, disposition) {
-  if (disposition === "not-applicable") return "not-applicable";
+function classifyItemBehaviorDepth(item, layer, disposition, { hasStubBoundary = false, hasStubSignature = false, hasVerifiedSealedReplay = false } = {}) {
+  if (disposition === "not-applicable" || disposition === "policy-accept") return "exempted";
   const lowerLayer = layer ? layer.toLowerCase() : "";
-  if (item?.mockOnly === true || item?.verificationDepth === "mock" || MOCK_ONLY_LAYERS.has(lowerLayer)) {
+  if (
+    hasStubBoundary ||
+    (hasStubSignature && !hasVerifiedSealedReplay) ||
+    item?.mockOnly === true ||
+    item?.verificationDepth === "mock" ||
+    MOCK_ONLY_LAYERS.has(lowerLayer)
+  ) {
     return "mock";
   }
   if (item?.verificationDepth === "direct" || (DIRECT_BEHAVIOR_LAYERS.has(lowerLayer) && item?.verificationDepth !== "indirect")) {
@@ -203,7 +430,7 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
     );
   }
   if (typeof planInput.methodRevision !== "string" || planInput.methodRevision.trim() === "") {
-    pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, "测试计划必须声明所依据的方法修订身份 methodRevision（如 design-testing-methodology@0.1.2）。");
+    pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, "测试计划必须声明所依据的方法修订身份 methodRevision（如 design-testing-methodology@0.2.0）。");
   }
   if (typeof planInput.stopCondition !== "string" || planInput.stopCondition.trim() === "") {
     pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, "测试计划必须明确声明整体停止条件 stopCondition，避免无边界扩测。");
@@ -225,6 +452,12 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
     if (hasCandidate) await verifyBindingRef(bindings.candidateRef, "bindings.candidateRef", root, findings);
     if (hasRequirements) await verifyBindingRef(bindings.requirementsRef, "bindings.requirementsRef", root, findings);
   }
+
+  const effectiveStrict = strictAcBehavior === true || normalizedStage === "stable-acceptance";
+  const normalizedCriteria = normalizeDeclaredCriteria(planInput.acceptanceCriteria, findings);
+  const criteriaRequiresLiveSet = new Set(
+    normalizedCriteria.filter((c) => c.requiresLiveQualification === true).map((c) => c.id),
+  );
 
   const items = Array.isArray(planInput.items) ? planInput.items : [];
   if (items.length === 0) {
@@ -263,6 +496,15 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
         `条目 "${itemId}" 的 verificationDepth "${String(item.verificationDepth)}" 无效；仅允许 "direct"、"indirect" 或 "mock"。`,
       );
     }
+    if (Array.isArray(item?.dependsOnGlobs)) {
+      for (let gIdx = 0; gIdx < item.dependsOnGlobs.length; gIdx += 1) {
+        try {
+          normalizeRelativePath(item.dependsOnGlobs[gIdx], `items[${idx}].dependsOnGlobs[${gIdx}]`);
+        } catch (err) {
+          pushFinding(findings, err.code ?? SFT_ERROR_CODES.IO_CONTAINMENT, itemId, err.message, err.details);
+        }
+      }
+    }
 
     const disposition = DISPOSITION_MAP[item?.disposition] ?? null;
     if (!disposition) {
@@ -276,46 +518,186 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
       pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `条目 "${itemId}" 仅有制品图说明而未绑定真实原件（graphNoteOnly: true），必须保留为 uncovered。`);
     }
 
+    const itemCriteria = new Set();
+    for (const rawList of [item?.coversCriteria, item?.coversAcceptanceCriteria]) {
+      if (Array.isArray(rawList)) {
+        for (const ac of rawList) {
+          if (typeof ac === "string" && ac.trim() !== "") itemCriteria.add(ac.trim());
+        }
+      }
+    }
+    const itemRequiresLive =
+      item?.requiresLiveQualification === true || [...itemCriteria].some((acId) => criteriaRequiresLiveSet.has(acId));
+
+    const boundaries = Array.isArray(item?.boundaries) ? item.boundaries : [];
+    const hasStubBoundary = boundaries.some((b) => b?.intent === "stub");
+    const hasReplayBoundary = boundaries.some((b) => b?.intent === "replay");
+    const hasLiveBoundary = boundaries.some((b) => b?.intent === "live");
+
+    const hasVerifiedSealedReplay = item?.sealedReplayRef
+      ? await verifySealedReplayRef(item.sealedReplayRef, `items[${idx}].sealedReplayRef`, itemId, root, findings)
+      : false;
+    const liveQualRes = item?.liveQualificationRef
+      ? await verifyReceiptRef(item.liveQualificationRef, `items[${idx}].liveQualificationRef`, itemId, root, findings, {
+          requireLiveUnmocked: true,
+        })
+      : { valid: false, checked: false };
+    const hasVerifiedLiveQualRef = liveQualRes.valid;
+
+    const stubScan = disposition === "execute" ? await scanEntryStubSignatures(item?.entry, root) : { scannedFiles: [], matchedSignatures: [] };
+    const hasStubSignature = stubScan.matchedSignatures.length > 0;
+    const stubDowngraded = hasStubBoundary || (hasStubSignature && !hasVerifiedSealedReplay);
+    if (stubDowngraded) {
+      const reasonDetail = hasStubBoundary
+        ? "boundaries 声明包含 intent: stub"
+        : `测试入口文件命中手写假桩特征（${stubScan.matchedSignatures.join("、")}）且未绑定经核验的 sealedReplayRef 封存回放包`;
+      const msg = `条目 "${itemId}" 因${reasonDetail}，真实验证深度已强制降级为 "mock"（不再视为 direct 直接行为覆盖）。`;
+      if (effectiveStrict) {
+        pushFinding(findings, SFT_ERROR_CODES.STUB_DOWNGRADED_TO_MOCK, itemId, msg, {
+          reasonCode: "stub_downgraded_to_mock",
+          matchedSignatures: stubScan.matchedSignatures,
+          scannedFiles: stubScan.scannedFiles,
+        });
+      } else {
+        warnings.push({
+          code: SFT_ERROR_CODES.STUB_DOWNGRADED_TO_MOCK,
+          itemId,
+          reasonCode: "stub_downgraded_to_mock",
+          matchedSignatures: stubScan.matchedSignatures,
+          message: `${msg}（--strict-ac-behavior 或 stable-acceptance 阶段将直接阻断）`,
+        });
+      }
+    }
+
+    const isPureUnmockedLiveExecution =
+      hasLiveBoundary && !hasStubBoundary && !hasReplayBoundary && !stubDowngraded && !item?.sealedReplayRef;
+
     if (disposition === "execute") {
       if (typeof item?.entry !== "string" || item.entry.trim() === "" || typeof item?.criterionHolder !== "string" || item.criterionHolder.trim() === "") {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `本次执行条目 "${itemId}" 必须写明执行入口 entry 与判据持有人 criterionHolder。`);
       }
       if (item?.workflowRole === "normal") hasNormalBaseline = true;
       if (item?.workflowRole === "risk-failure") hasRiskFailureBaseline = true;
+
+      if (itemRequiresLive && !isPureUnmockedLiveExecution && !hasVerifiedLiveQualRef) {
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED,
+          itemId,
+          `条目 "${itemId}" 涉及必须真机首测的能力（requiresLiveQualification: true），但当前并非纯 live 真机无替身执行（未声明纯 live 边界或混有回放/替身边界），且缺少经核验的 liveQualificationRef 真机通过收据，已阻断。`,
+          { reasonCode: "live_qualification_required" },
+        );
+      }
     } else if (disposition === "reuse") {
       if (!hasMatchingReuseFactors(item?.prior, item?.current)) {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `条目 "${itemId}" 不满足有效复用前提：要求原结论为 passed、非纯历史读取，且 ${REUSE_KEYS.join("/")}（对象身份/形态/工具版本/判据版本/环境/范围）六要素与本次完全一致。`);
+      }
+      if (item?.reuseReceiptRef) {
+        await verifyReceiptRef(item.reuseReceiptRef, `items[${idx}].reuseReceiptRef`, itemId, root, findings, {
+          requireLiveUnmocked: false,
+        });
+      } else if (normalizedStage === "stable-acceptance") {
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.PLAN_INVALID,
+          itemId,
+          `稳定业务验收阶段下复用条目 "${itemId}" 必须提供指向原真实通过收据的 reuseReceiptRef。`,
+          { reasonCode: "reuse_receipt_required" },
+        );
+      }
+      if (itemRequiresLive && !hasVerifiedLiveQualRef) {
+        if (!liveQualRes.checked) {
+          pushFinding(
+            findings,
+            SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED,
+            itemId,
+            `条目 "${itemId}" 声明了 requiresLiveQualification: true，在缺少经磁盘核验通过的 liveQualificationRef 真机收据前，严禁设为 reuse 复用。`,
+            { reasonCode: "live_qualification_required" },
+          );
+        }
       }
     } else if (disposition === "policy-accept") {
       if (!item?.policy?.name || !item?.policy?.publicCoverage) {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `条目 "${itemId}" 按版本政策接受时，必须注明非空的 policy.name 与公开覆盖范围 policy.publicCoverage。`);
       }
+      const policyAuth = item?.policy?.authorizedBy ?? item?.approvedBy;
+      if (policyAuth !== undefined) {
+        if (isSelfExemption(policyAuth, item?.criterionHolder)) {
+          pushFinding(
+            findings,
+            SFT_ERROR_CODES.SELF_EXEMPTION_FORBIDDEN,
+            itemId,
+            `条目 "${itemId}" 的政策豁免签字人 "${String(policyAuth ?? "")}" 属于自签字或为空（禁止由 "agent"、"self" 或判据持有方自行豁免）。`,
+            { reasonCode: "self_exemption_forbidden" },
+          );
+        }
+      } else if (itemCriteria.size > 0 || normalizedStage === "stable-acceptance") {
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.SELF_EXEMPTION_FORBIDDEN,
+          itemId,
+          `条目 "${itemId}" 使用 policy-accept 豁免验收条件或处于稳定业务验收阶段时，必须提供独立的非自签字 policy.authorizedBy。`,
+          { reasonCode: "self_exemption_forbidden" },
+        );
+      }
+      if (itemRequiresLive && !hasVerifiedLiveQualRef) {
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED,
+          itemId,
+          `条目 "${itemId}" 涉及必须真机首测的能力（requiresLiveQualification: true），不能在缺少 liveQualificationRef 时仅以政策接受放行。`,
+          { reasonCode: "live_qualification_required" },
+        );
+      }
     } else if (disposition === "not-applicable") {
       if (!item?.notApplicable?.authorizedBy || !item?.notApplicable?.reason) {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `条目 "${itemId}" 标记为不适用时，必须记录原要求持有方 notApplicable.authorizedBy 与范围依据 reason。`);
+      } else if (isSelfExemption(item.notApplicable.authorizedBy, item?.criterionHolder)) {
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.SELF_EXEMPTION_FORBIDDEN,
+          itemId,
+          `条目 "${itemId}" 的 notApplicable.authorizedBy="${item.notApplicable.authorizedBy}" 属于自签字豁免（禁止为 "agent"、"self" 或与 criterionHolder 相同）。`,
+          { reasonCode: "self_exemption_forbidden" },
+        );
       }
     } else if (disposition === "explicitly_skipped") {
       if (item?.optional !== true || !item?.approvedBy || !item?.applicabilityBoundary) {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `条目 "${itemId}" 申请本轮显式跳过时，必须为可选测试（optional: true）并注明 approvedBy 与适用边界 applicabilityBoundary。`);
+      }
+      if (itemRequiresLive && !hasVerifiedLiveQualRef) {
+        if (!liveQualRes.checked) {
+          pushFinding(
+            findings,
+            SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED,
+            itemId,
+            `条目 "${itemId}" 声明了 requiresLiveQualification: true，在零历史真机合格收据（liveQualificationRef）前，严禁设为 explicitly_skipped 跳过。`,
+            { reasonCode: "live_qualification_required" },
+          );
+        }
       }
     }
 
     if (disposition === "uncovered" || disposition === "historical-read") {
       uncoveredIds.push(itemId);
     } else if (disposition !== "explicitly_skipped") {
-      const depth = classifyItemBehaviorDepth(item, layer, disposition);
-      const itemCriteria = new Set();
-      for (const rawList of [item?.coversCriteria, item?.coversAcceptanceCriteria]) {
-        if (Array.isArray(rawList)) {
-          for (const ac of rawList) {
-            if (typeof ac === "string" && ac.trim() !== "") itemCriteria.add(ac.trim());
-          }
-        }
-      }
+      const depth = classifyItemBehaviorDepth(item, layer, disposition, {
+        hasStubBoundary,
+        hasStubSignature,
+        hasVerifiedSealedReplay,
+      });
+      const isLiveExecution = disposition === "execute" && isPureUnmockedLiveExecution;
       for (const acId of itemCriteria) {
         coveredCriteriaSet.add(acId);
         const list = criteriaItemMap.get(acId) ?? [];
-        list.push({ id: itemId, layer: layer ?? "unspecified", disposition, depth });
+        list.push({
+          id: itemId,
+          layer: layer ?? "unspecified",
+          disposition,
+          depth,
+          hasVerifiedLiveQualRef,
+          isLiveExecution,
+        });
         criteriaItemMap.set(acId, list);
       }
     }
@@ -325,9 +707,9 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
     pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, "首次建立基线（firstBaseline: true）时，必须至少安排一条代表性正常路径（workflowRole: normal）和一条风险失败路径（workflowRole: risk-failure）为本次执行。");
   }
 
-  const normalizedCriteria = normalizeDeclaredCriteria(planInput.acceptanceCriteria, findings);
   const uncoveredCriteria = [];
   const directBehaviorCriteria = [];
+  const exemptedCriteria = [];
   const mockOnlyCriteria = [];
   const indirectOnlyCriteria = [];
   const acceptanceCriteriaCoverage = [];
@@ -339,39 +721,62 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
       acceptanceCriteriaCoverage.push({ id: crit.id, description: crit.description, status: "uncovered", coveringItemIds: [] });
       continue;
     }
-    const hasNotApplicable = coveringItems.some((c) => c.depth === "not-applicable");
     const hasDirect = coveringItems.some((c) => c.depth === "direct");
+    const hasExempted = coveringItems.some((c) => c.depth === "exempted");
     const hasIndirect = coveringItems.some((c) => c.depth === "indirect");
     const coveringItemIds = coveringItems.map((c) => c.id);
     const labelSummary = coveringItems.map((c) => `${c.id}[${c.layer}]`).join(", ");
 
-    if (hasDirect || hasNotApplicable) {
+    if (crit.requiresLiveQualification === true) {
+      const hasLiveSupport = coveringItems.some(
+        (c) => c.hasVerifiedLiveQualRef || (c.isLiveExecution && c.depth !== "mock") || c.disposition === "not-applicable",
+      );
+      if (!hasLiveSupport) {
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.LIVE_QUALIFICATION_REQUIRED,
+          null,
+          `验收条件 "${crit.id}" 要求真机首测资格（requiresLiveQualification: true），但关联测试条目（${labelSummary}）均未直连真机或未绑定经核验的 liveQualificationRef。`,
+          { criterionId: crit.id, reasonCode: "live_qualification_required" },
+        );
+      }
+    }
+
+    if (hasDirect) {
       directBehaviorCriteria.push(crit.id);
       acceptanceCriteriaCoverage.push({
         id: crit.id,
         description: crit.description,
-        status: hasDirect ? "direct" : "not-applicable",
+        status: "direct",
+        coveringItemIds,
+      });
+    } else if (hasExempted) {
+      exemptedCriteria.push(crit.id);
+      acceptanceCriteriaCoverage.push({
+        id: crit.id,
+        description: crit.description,
+        status: "exempted",
         coveringItemIds,
       });
     } else if (!hasIndirect) {
       mockOnlyCriteria.push(crit.id);
       acceptanceCriteriaCoverage.push({ id: crit.id, description: crit.description, status: "mock-only", coveringItemIds });
       const baseMsg = `验收条件 "${crit.id}" 当前仅由纯替身/模拟测试（${labelSummary}）覆盖，尚未验证真实用户可见行为；请至少补充一条 integration / e2e / cli-smoke / direct-behavior 层用例，或为真实行为用例标注 verificationDepth: "direct"。`;
-      if (strictAcBehavior || crit.requireDirectBehavior === true) {
+      if (effectiveStrict || crit.requireDirectBehavior === true) {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, baseMsg, { criterionId: crit.id, reasonCode: "mock_only_coverage" });
       } else {
         warnings.push({
           code: "SFT_AC_BEHAVIOR_WARNING",
           criterionId: crit.id,
           reasonCode: "mock_only_coverage",
-          message: `${baseMsg}（传入 --strict-ac-behavior 可将该告警升级为硬阻断）`,
+          message: `${baseMsg}（传入 --strict-ac-behavior 或进入 stable-acceptance 阶段将直接阻断）`,
         });
       }
     } else {
       indirectOnlyCriteria.push(crit.id);
       acceptanceCriteriaCoverage.push({ id: crit.id, description: crit.description, status: "indirect-only", coveringItemIds });
       const baseMsg = `验收条件 "${crit.id}" 当前仅由模块单测层（${labelSummary}）覆盖，缺少直接行为层（integration / e2e / cli-smoke / direct-behavior 或 verificationDepth: "direct"）验证。`;
-      if ((strictAcBehavior && crit.requireDirectBehavior !== false) || crit.requireDirectBehavior === true) {
+      if ((effectiveStrict && crit.requireDirectBehavior !== false) || crit.requireDirectBehavior === true) {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, baseMsg, { criterionId: crit.id, reasonCode: "missing_direct_behavior" });
       } else if (crit.requireDirectBehavior !== false) {
         warnings.push({
@@ -385,7 +790,7 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
   }
 
   if (uncoveredCriteria.length > 0) {
-    pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, `以下验收条件尚未绑定有效的执行、复用或原权威不适用条目：${uncoveredCriteria.join(", ")}。`, { uncoveredCriteria });
+    pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, `以下验收条件尚未绑定有效的执行、复用或独立授权豁免条目：${uncoveredCriteria.join(", ")}。`, { uncoveredCriteria });
   }
   if (normalizedStage === "stable-acceptance" && uncoveredIds.length > 0) {
     pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, `稳定业务验收阶段不允许保留未覆盖或纯历史读取项（当前未决：${uncoveredIds.join(", ")}）。`, { uncoveredIds });
@@ -396,11 +801,13 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
     valid,
     readyToRun: valid && uncoveredCriteria.length === 0,
     stage: normalizedStage,
+    strictAcBehavior: effectiveStrict,
     methodRevision: planInput.methodRevision ?? null,
     layerCoverage,
     coveredCriteria: [...coveredCriteriaSet].sort(),
     uncoveredCriteria,
     directBehaviorCriteria: [...directBehaviorCriteria].sort(),
+    exemptedCriteria: [...exemptedCriteria].sort(),
     mockOnlyCriteria: [...mockOnlyCriteria].sort(),
     indirectOnlyCriteria: [...indirectOnlyCriteria].sort(),
     acceptanceCriteriaCoverage,

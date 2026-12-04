@@ -60,7 +60,7 @@
         "methodRevision": {
           "type": "string",
           "minLength": 1,
-          "description": "所依据的测试方法修订身份（如 design-testing-methodology@0.1.2）。"
+          "description": "所依据的测试方法修订身份（如 design-testing-methodology@0.2.0）。"
         },
         "firstBaseline": {
           "type": "boolean",
@@ -83,7 +83,8 @@
                 "properties": {
                   "id": { "type": "string", "minLength": 1, "description": "业务验收条件唯一编号（如 AC-1）。" },
                   "description": { "type": "string", "description": "验收条件对应的用户可见业务结果说明。" },
-                  "requireDirectBehavior": { "type": "boolean", "description": "是否强制要求至少一条真实直接行为层（integration / e2e / cli-smoke / direct-behavior 或 verificationDepth: 'direct'）用例覆盖。" }
+                  "requireDirectBehavior": { "type": "boolean", "description": "是否强制要求至少一条真实直接行为层（integration / e2e / cli-smoke / direct-behavior 或 verificationDepth: 'direct'）用例覆盖。" },
+                  "requiresLiveQualification": { "type": "boolean", "description": "是否强制要求至少一次真机无替身首测通过（需提供 liveQualificationRef 或真实执行 live 边界）。" }
                 }
               }
             ]
@@ -146,9 +147,10 @@
                 "required": ["name", "publicCoverage"],
                 "properties": {
                   "name": { "type": "string", "minLength": 1 },
-                  "publicCoverage": { "type": "string", "minLength": 1 }
+                  "publicCoverage": { "type": "string", "minLength": 1 },
+                  "authorizedBy": { "type": "string", "minLength": 1 }
                 },
-                "description": "disposition 为 policy-accept 时引用的公开版本覆盖政策名称与公开适用范围。"
+                "description": "disposition 为 policy-accept 时引用的公开版本覆盖政策名称、公开适用范围与独立批准人。"
               },
               "notApplicable": {
                 "type": "object",
@@ -159,6 +161,46 @@
                   "reason": { "type": "string", "minLength": 1 }
                 },
                 "description": "disposition 为 not-applicable 时原权威出具的不适用确认方与范围依据。"
+              },
+              "boundaries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind", "intent"],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["llm", "cli", "subprocess", "desktop-shell", "host-session", "lan", "browser"]
+                    },
+                    "intent": {
+                      "type": "string",
+                      "enum": ["live", "replay", "stub"]
+                    }
+                  }
+                },
+                "description": "该测试条目触及的外部边界及交互意图（live 真机直连 / replay 封存回放 / stub 替身桩）。"
+              },
+              "requiresLiveQualification": {
+                "type": "boolean",
+                "description": "标记外部 CLI/LLM、跨技能子进程、桌面壳、宿主会话库、局域网共享或浏览器等必须至少真机首测一次的能力。"
+              },
+              "sealedReplayRef": {
+                "$ref": "#/definitions/fileRef",
+                "description": "指向由 sft seal-mock 封存的真机协议回放包原件引用。"
+              },
+              "liveQualificationRef": {
+                "$ref": "#/definitions/fileRef",
+                "description": "指向历史或当次 live-unmocked 真机通过收据的原件引用。"
+              },
+              "reuseReceiptRef": {
+                "$ref": "#/definitions/fileRef",
+                "description": "指向 disposition 为 reuse 时被复用的真实运行收据原件引用。"
+              },
+              "dependsOnGlobs": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "description": "该测试条目覆盖或依赖的源码、样式、锁文件及配置路径模式列表。"
               }
             }
           }
@@ -213,7 +255,45 @@
               "businessComplete": { "type": "boolean", "description": "被测业务流程是否真正达到预期交付状态。" },
               "evidence": { "type": "array", "items": { "$ref": "#/definitions/fileRef" }, "description": "支撑本次结论的原始输出或日志证据引用列表。" },
               "prior": { "$ref": "#/definitions/reuseSnapshot", "description": "disposition 为 reused 时引用的历史通过六要素与原结论。" },
-              "current": { "$ref": "#/definitions/reuseSnapshot", "description": "disposition 为 reused 时当前待测对象的六要素快照。" }
+              "current": { "$ref": "#/definitions/reuseSnapshot", "description": "disposition 为 reused 时当前待测对象的六要素快照。" },
+              "executionMode": {
+                "type": "string",
+                "enum": ["live-unmocked", "sealed-replay", "mock", "standard"],
+                "description": "实际运行模式：真机直连（live-unmocked）、封存回放（sealed-replay）、替身模拟（mock）或常规执行（standard）。"
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["passed", "failed", "skipped"],
+                "properties": {
+                  "passed": { "type": "integer", "minimum": 0 },
+                  "failed": { "type": "integer", "minimum": 0 },
+                  "skipped": { "type": "integer", "minimum": 0 },
+                  "retried": { "type": "integer", "minimum": 0 },
+                  "assertions": { "type": "integer", "minimum": 0 }
+                },
+                "description": "测试运行的通过、失败、跳过与断言统计。"
+              },
+              "observedBoundaries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["kind", "mode"],
+                  "properties": {
+                    "kind": { "type": "string", "minLength": 1 },
+                    "mode": { "type": "string", "enum": ["live", "replay", "stub"] },
+                    "target": { "type": "string" },
+                    "fingerprint": { "type": "string" }
+                  }
+                },
+                "description": "运行期实际观测到的外部边界调用方式。"
+              },
+              "stubSignatureHits": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "静态或运行期命中的假桩特征标记列表。"
+              }
             }
           }
         }
@@ -251,6 +331,11 @@
           "additionalProperties": { "type": "string" },
           "description": "各测试条目或全局（'*'）当前生效的判据版本号，用于拦截判据升级后的旧通过记录。"
         },
+        "currentCliVersions": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "description": "当前环境各外部 CLI 工具名到版本号的映射，用于比对封存录制包是否过期。"
+        },
         "evidenceItems": {
           "type": "array",
           "description": "待评估是否仍可安全复用的历史测试观察条目。",
@@ -264,7 +349,22 @@
               "disposition": { "type": "string", "description": "上次运行的处置状态（explicitly_skipped 等非实测通过项一律拒绝复用）。" },
               "criterionVersion": { "type": "string", "description": "产生上次结论时所依据的判据版本。" },
               "dependsOnFiles": { "type": "array", "items": { "type": "string" }, "description": "该测试覆盖或依赖的源码、配置与夹具路径模式（支持 ** 通配）。" },
-              "evidenceFiles": { "type": "array", "items": { "$ref": "#/definitions/fileRef" }, "description": "上次运行留存的证据文件引用，核验磁盘原件未被篡改或删除。" }
+              "evidenceFiles": { "type": "array", "items": { "$ref": "#/definitions/fileRef" }, "description": "上次运行留存的证据文件引用，核验磁盘原件未被篡改或删除。" },
+              "cassette": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "sha256", "recordedAt"],
+                "properties": {
+                  "path": { "type": "string", "minLength": 1 },
+                  "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                  "recordedAt": { "type": "string", "minLength": 1 },
+                  "tool": { "type": "string", "minLength": 1 },
+                  "cliVersion": { "type": "string", "minLength": 1 },
+                  "protocolFingerprint": { "type": "string", "minLength": 1 },
+                  "maxAgeDays": { "type": "number", "minimum": 0 }
+                },
+                "description": "该测试条目依赖的封存协议录制夹具信息，用于核验摘要、保鲜期与 CLI 版本漂移。"
+              }
             }
           }
         }
@@ -323,6 +423,168 @@
             }
           }
         }
+      }
+    },
+    "visualSignoffInput": {
+      "type": "object",
+      "description": "终版前端视觉签收门禁输入契约（对应 sft visual-signoff 输入），将最终前端代码摘要、双主题多视口全路由真实无遮罩截图与 DOM 真值探针强绑定。",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "uiSourcePaths", "matrix", "frames", "domTruthProbes"],
+      "properties": {
+        "schemaVersion": { "const": 1, "description": "视觉签收输入契约版本号，固定为 1。" },
+        "uiSourcePaths": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "前端源码与样式文件或目录相对路径列表，用于实时计算 actualUiSourceDigest 并校验截图 capturedAt。"
+        },
+        "expectedUiSourceDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "预期前端源码 SHA-256 摘要；与当前磁盘源码摘要不一致时立即作废签收，在 stable-acceptance 阶段或启用 --require-expected-digest 时必填。"
+        },
+        "deliveryStage": {
+          "type": "string",
+          "enum": ["development-baseline", "candidate-delivery", "stable-acceptance"],
+          "description": "可选交付阶段声明；为 stable-acceptance 时强制要求非空 expectedUiSourceDigest。"
+        },
+        "matrix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["themes", "viewports", "routes"],
+          "properties": {
+            "themes": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+            "viewports": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[1-9][0-9]*x[1-9][0-9]*$" } },
+            "routes": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+            "routesByViewport": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "description": "可选的按视口定制路由列表（如窄屏 IDE 伴侣模式专用视图），未指定的视口默认使用 matrix.routes。"
+            }
+          },
+          "description": "待签收的完整视觉矩阵（主题 × 视口 × 路由/视图组合）。"
+        },
+        "frames": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stateId", "theme", "viewport", "route", "screenshotPath", "screenshotSha256", "masked", "geometryViolations", "observations"],
+            "properties": {
+              "stateId": { "type": "string", "minLength": 1 },
+              "theme": { "type": "string", "minLength": 1 },
+              "viewport": { "type": "string", "pattern": "^[1-9][0-9]*x[1-9][0-9]*$" },
+              "route": { "type": "string", "minLength": 1 },
+              "screenshotPath": { "type": "string", "minLength": 1 },
+              "screenshotSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+              "capturedAt": { "type": "string", "minLength": 1 },
+              "masked": { "type": "boolean" },
+              "geometryViolations": { "type": "integer", "minimum": 0 },
+              "semanticExposureViolations": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+                "description": "G17 主视觉列表、标签或卡片裸露原始内部 ID、原始文件路径或原始元数据的违规数（刻意的 [data-disambig=\"1\"] 重名消歧后缀、悬停 title 提示与 <details> 诊断折叠块除外），默认为 0。"
+              },
+              "htmlAddressingViolations": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+                "description": "G17 实体行或卡片剥离确定性机器寻址所需 HTML data-* 标识属性的违规数，默认为 0。"
+              },
+              "observations": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            }
+          },
+          "description": "各矩阵组合对应的大图无遮罩真实 PNG 截帧与视觉观察记录。"
+        },
+        "domTruthProbes": {
+          "type": "array",
+          "minItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["frameId", "selectorOrMetric", "expectedValue", "observedValue"],
+            "properties": {
+              "frameId": { "type": "string", "minLength": 1 },
+              "selectorOrMetric": { "type": "string", "minLength": 1 },
+              "expectedValue": {},
+              "observedValue": {}
+            }
+          },
+          "description": "至少 3 条 DOM 计算值真值对齐探针（防止未真实看图空填 JSON）。"
+        }
+      }
+    },
+    "visualSignoffReceipt": {
+      "type": "object",
+      "description": "终版视觉签收门禁结构化回执（对应 sft visual-signoff 输出）。",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "kind", "ok", "actualUiSourceDigest", "frameCount", "verifiedAt", "receiptDigest"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "kind": { "const": "skill-family-test.visual-signoff-receipt" },
+        "ok": { "type": "boolean" },
+        "actualUiSourceDigest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "expectedUiSourceDigest": { "type": ["string", "null"] },
+        "matrix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["themes", "viewports", "routes"],
+          "properties": {
+            "themes": { "type": "array", "items": { "type": "string" } },
+            "viewports": { "type": "array", "items": { "type": "string" } },
+            "routes": { "type": "array", "items": { "type": "string" } },
+            "routesByViewport": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "description": "可选的按视口定制路由列表（如窄屏 IDE 伴侣模式专用视图），未指定的视口默认使用 matrix.routes。"
+            }
+          }
+        },
+        "frameCount": { "type": "integer", "minimum": 0 },
+        "probeCount": { "type": "integer", "minimum": 0 },
+        "verifiedFrames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stateId", "theme", "viewport", "route", "screenshotPath", "screenshotSha256", "width", "height"],
+            "properties": {
+              "stateId": { "type": "string" },
+              "theme": { "type": "string" },
+              "viewport": { "type": "string" },
+              "route": { "type": "string" },
+              "screenshotPath": { "type": "string" },
+              "screenshotSha256": { "type": "string" },
+              "width": { "type": "integer" },
+              "height": { "type": "integer" },
+              "semanticExposureViolations": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+                "description": "G17 主视觉列表、标签或卡片裸露原始内部 ID、原始文件路径或原始元数据的违规数，默认为 0。"
+              },
+              "htmlAddressingViolations": {
+                "type": "integer",
+                "minimum": 0,
+                "default": 0,
+                "description": "G17 实体行或卡片剥离确定性机器寻址所需 HTML data-* 标识属性的违规数，默认为 0。"
+              }
+            }
+          }
+        },
+        "findings": { "type": "array" },
+        "verifiedAt": { "type": "string", "minLength": 1 },
+        "receiptDigest": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
       }
     }
   }

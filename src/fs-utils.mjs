@@ -157,7 +157,7 @@ export async function readContainedJson(rootDir, rawRelPath, label = "jsonFile")
   }
 }
 
-export async function readExternalTextStrict(filePath, label = "--input") {
+export async function readExternalBytesStrict(filePath, label = "--input") {
   const resolved = path.resolve(filePath);
   const st = await lstat(resolved).catch((err) => {
     if (err?.code === "ENOENT" || err?.code === "ENOTDIR") {
@@ -176,7 +176,7 @@ export async function readExternalTextStrict(filePath, label = "--input") {
   if (st.isSymbolicLink()) {
     throw createSftError(
       SFT_ERROR_CODES.IO_CONTAINMENT,
-      `${label} 文件 "${filePath}" 为符号链接；禁止通过软链接传入测试输入。`,
+      `${label} 文件 "${filePath}" 为符号链接；禁止通过软链接传入测试输入或证据。`,
       { path: filePath, reason: "symlink" },
     );
   }
@@ -189,11 +189,16 @@ export async function readExternalTextStrict(filePath, label = "--input") {
   }
   const realParent = await realpath(path.dirname(resolved));
   try {
-    const strict = await readFileStrict(realParent, path.basename(resolved), { encoding: "utf8" });
-    return strict.content;
+    const strict = await readFileStrict(realParent, path.basename(resolved));
+    return { absPath: resolved, bytes: strict.content, sha256: strict.sha256 };
   } catch (err) {
     throw mapHarnessReadError(err, filePath, realParent);
   }
+}
+
+export async function readExternalTextStrict(filePath, label = "--input") {
+  const loaded = await readExternalBytesStrict(filePath, label);
+  return loaded.bytes.toString("utf8");
 }
 
 export async function writeContainedTextAtomic(rootDir, rawRelPath, text) {

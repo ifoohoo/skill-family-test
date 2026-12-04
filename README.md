@@ -30,6 +30,7 @@ import {
   sealToolMockFixture,
   createDeterministicToolReplayer,
   verifyToolReplayRun,
+  verifyVisualSignoff,
   renderAcceptanceReport,
 } from "skill-family-test";
 // 也可按需从子路径导入工具替身封存与回放原语：
@@ -46,17 +47,19 @@ sft invalidate-changed --root <项目根目录> --input invalidation-manifest.js
 sft eval-smoke --root <项目根目录> --input smoke-suite.json [--strict-recipe-free] [--format json|markdown]
 sft seal-mock --root <项目根目录> --input raw-mock.json [--out sealed-mock.json] [--json]
 sft verify-replay --root <项目根目录> --input replay-run.json [--out replay-receipt.json] [--json]
+sft visual-signoff --root <项目根目录> --input visual-signoff.json [--out visual-receipt.json] [--format json|markdown]
 sft render-report --input receipt.json [--root <项目根目录> --out report.md]
 ```
 
 | 子命令 | 核心职责 |
 | --- | --- |
-| `validate-plan` | 校验测试方案阶段边界、原件 SHA-256 摘要，以及字符串与对象全形态验收条件（`AC-*`）直接行为层覆盖（缺直接行为默认告警，`--strict-ac-behavior` 下阻断） |
-| `record-run` | 核收测试运行记录与证据摘要，隔离 `explicitly_skipped`（`not-evaluated`）与 `orchestration_error`（环境未执行） |
-| `invalidate-changed` | 对比变更前后的文件摘要与判据版本，计算可继续复用项与必须重跑的失效项 |
+| `validate-plan` | 校验测试方案阶段边界、原件 SHA-256 摘要、假桩降级与真机资格绑定，以及 `AC-*` 直接行为覆盖 |
+| `record-run` | 核收测试运行记录、统计与边界观测，拦截暗中跳过或零断言空跑，隔离 `explicitly_skipped` 与 `orchestration_error` |
+| `invalidate-changed` | 对比变更前后源码/样式/锁文件摘要、判据版本与录制包保鲜期，计算可安全复用项与失效重跑项 |
 | `eval-smoke` | 运行工程化前最小代表性样本探针（要求 `>=2` 份异构样本、修改前后交叉回归对比，支持公开 `entrypoint` 与 `--strict-recipe-free` 无配方校验） |
 | `seal-mock` | 剥离敏感凭据并封存外部工具、MCP 或 CLI 的 I/O 录制夹具（固定输出受控 JSON，不支持 `--format markdown`） |
 | `verify-replay` | 离线回放核收工具调用参数与时序闭环（固定输出受控 JSON 收据，不支持 `--format markdown`） |
+| `visual-signoff` | 核验终版前端代码实时哈希、双主题多视口全路由无遮罩真实 PNG 截帧与至少 3 条 DOM 真值对齐探针 |
 | `render-report` | 将核收结果 JSON 渲染为结论前置的 Markdown 报告 |
 
 退出码约定：

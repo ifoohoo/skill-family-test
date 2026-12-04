@@ -2,7 +2,7 @@
 id: design-testing-methodology
 title: 技能族全生命周期测试方法
 status: active
-version: 0.1.2
+version: 0.2.0
 related_features: [TST001, TST002]
 related_scenarios: [S-001, S-002, S-003]
 ---
@@ -11,7 +11,7 @@ related_scenarios: [S-001, S-002, S-003]
 
 ## 公开投影说明
 
-公开打包时，构建脚本会将本文原样投影为各技能目录下的 `references/testing-methodology.md`，修订身份保持为 `design-testing-methodology@0.1.2`。插件包内的投影副本禁止手工单独修改。
+公开打包时，构建脚本会将本文原样投影为各技能目录下的 `references/testing-methodology.md`，修订身份保持为 `design-testing-methodology@0.2.0`。插件包内的投影副本禁止手工单独修改。
 
 ## 目的、分工与要求来源
 
@@ -43,6 +43,22 @@ related_scenarios: [S-001, S-002, S-003]
 
 静态语法合法、宿主成功发现加载、模型在真实任务中交付合格业务结果，是三件不同的事，不能用前一层通过推断后一层已经成功。
 
+### 照文档可用性验证（双夹具规范）
+
+针对「文档可用性与发布核收」环节中面向最终用户的安装与操作手册验证，明确采用“测试职能组织、产品仓执行、领域负责人判读”的三方分工：
+
+- **职责与物理隔离**：`skill-family-test` 负责将该验证纳入测试方案、核验绑定摘要与归集收据，不内置浏览器驱动也不承担业务判读；执行由目标产品仓使用任意具备浏览器能力的受控执行者（禁止读取项目源码、手册正文内联注入）完成，且**必须与零先验认知盲测保持会话物理隔离**，禁止同一评审上下文同时承担“零先验盲走”与“照手册执行”。
+- **双夹具覆盖**：冷启动阶段（Stage 1）在未初始化空目录或原始业务目录验证从零起步到最小可用闭环，记录目录清单摘要；成熟工程阶段（Stage 2）在含真实多文档、任务与门禁状态的固定夹具仓验证中后段能力，记录夹具提交或摘要。
+- **先确定化剥离、再分层归因**：已退役术语检查（由产品单一退役词登记驱动）与自动生成文档的标签存在性检查必须先剥离为确定性自动化测试；照手册冷执行只聚焦剩余的非确定性问题（隐含跳步、环境前置条件缺失、以大段文字解释替代糟糕界面设计、断头路）。执行者仅记录逐章原始观察、动作、卡点与截图，由更高能力评审者或产品负责人完成缺陷归类与改造裁决。
+- **收据绑定与失效规则**：直接复用 `sft record-run`，计划条目使用 `layer: "doc-usability"`（默认归为 `indirect`，仅当各阶段末尾具备机器终态断言如产物文件存在或状态命令输出时才允许 `verificationDepth: "direct"`）；`bindings` 必须绑定用户手册文件 SHA-256、前端源码摘要（如 `uiSourceDigest`）与夹具摘要，证据记录执行宿主与模型身份、逐章观察与截图 SHA-256。手册或前端源码变更后由 `sft invalidate-changed` 自动判失效。
+
+### 外部认知评审观察（咨询性输入）
+
+当产品仓引入外部大模型零先验盲测或交互心智映射评审（例如独立用户级认知盲测技能）作为体验辅助检查时，其定位严格限定为**非确定性咨询性输入**：
+
+- 在测试计划与收据中统一登记为 `layer: "ux-cognitive"`，**固定归为 `indirect`，永不计入 `direct` 直接行为覆盖**，不得替代确定性单测、组件断言或真实端到端测试。
+- 证据必须同时记录裁决单路径与所用评审规程文本的 SHA-256（方法修订身份），由产品领域负责人决策 P0 问题清零或签署豁免；与 `release-skill` 保持零直接耦合，发布工具仅消费 `sft` 结构化收据或产品自有要求清单中的领域验收项。
+
 为防止把日常开发自测与正式对外验收混为一谈，方案必须声明当前所处的交付阶段：
 
 | 交付阶段 | 验收尺度与允许边界 |
@@ -58,19 +74,25 @@ related_scenarios: [S-001, S-002, S-003]
 3. **正常任务与故障专项分列**：普通用户路径与故障恢复专项分开设计、分别核收。若在普通任务中模型提前识破路径问题并顺利完成，判普通任务通过，但只要没有真实发生“工具报错 -> 参数修正 -> 继续调用”，故障恢复专项就必须保持“未验证”。
 4. **工程化前防过拟合扩样**：新建技能接入完整工程骨架前，或遇到换一份真实材料就失效时，必须把新旧材料一起纳入最小样本集（至少 2 份结构或场景异构的真实输入），通过 `sft eval-smoke` 对比修改前后表现，严禁针对新样本硬编码打补丁而把原本通过的旧样本改坏。
 
-## 选测、复用、显式跳过与停止规则
+## 选测、三档分层、复用与防假通过规则
 
-首次建立测试基线时，必须覆盖每个承诺工作流的代表性正常路径与关键风险失败路径。后续迭代按实际变更识别受影响层级：脚本或指令逻辑改动测对应单测与业务行为，清单或路径改动测载荷与宿主接线，模型或外部服务变动测语义一致性；纯非执行类说明更新不自动触发全量业务实测（但改变智能体行为的 `SKILL.md` 正文修改属于逻辑变更）。
+首次建立测试基线时，必须覆盖每个承诺工作流的代表性正常路径与关键风险失败路径。后续迭代按实际变更识别受影响层级，并执行三档分层：
+
+1. **第一档：高频单测与轻量冒烟**：覆盖纯函数逻辑、Schema 校验与边界报错，不触碰外部 LLM、浏览器或跨进程重边界。
+2. **第二档：常规行为回归（`seal-mock` 封存协议回放）**：涉及外部 CLI、LLM 或 MCP 协议时，允许先经 `sft seal-mock` 脱敏并绑定版本、录制时间与协议指纹后离线回放；若测试文件命中手写假桩特征（如 `startMockLoopbackLlmServer`、`fake-claude`、`mock-codex`、`mock-kimi`、`mock-dsh`、`mockRunner`、`stubRunner`、`fakeCli`）且未绑定经磁盘核验的 `sealedReplayRef`，或 `boundaries` 声明为 `stub`，一律自动降级为 `mock`，不得冒充 `direct` 直接行为覆盖。
+3. **第三档：真机首测（`requiresLiveQualification`）与低频依赖免重跑**：凡外部 CLI/LLM、跨技能子进程、桌面壳、宿主会话库、局域网共享或浏览器交互标记了 `requiresLiveQualification: true`，必须至少完成一次 `live-unmocked` 真机直连并绑定 `liveQualificationRef`；在零历史真机合格收据前，严禁将其设为 `explicitly_skipped` 或 `reuse`。常规迭代中通过 `sft invalidate-changed` 核对源码、样式（`*.css`）、锁文件（`pnpm-lock.yaml` 等）、录制包保鲜期（默认 30 天）与 `currentCliVersions`，未受影响的低频重边界可安全免重跑。
+
+此外，所有涉及 Web 控制台、服务端接口或 CLI 命令行的交付必须建立**公开路由 100% 覆盖台账**，并在 `stable-acceptance` 阶段自动强制开启直接行为阻断与 `reuseReceiptRef` 真实收据核验。面向前端或图形 Web 界面的终版视觉签收必须同时执行 **G17（主视觉业务名称与改动因果优先 + HTML 机器寻址保留 + 重名消歧门禁）**：主视觉列表、状态标签与卡片必须展示已解析的业务名称及改动动因与能力影响范围摘要，严禁直接堆砌裸内部主键 ID、原始文件路径或原始结构化元数据（允许刻意的 `[data-disambig="1"]` 同名碰撞消歧后缀、悬停 `title` 标识提示与 `<details>` 诊断折叠块）；同时实体行与卡片必须完整保留确定性定位所需的 HTML `data-*` 机器寻址属性，严禁在清理视觉裸主键时误删机器寻址标识。`not-applicable` 与 `policy-accept` 仅单独归为 `exempted`，不再计入 `direct` 直接行为覆盖，且严禁由 `"agent"`、`"self"` 或 `criterionHolder` 自签字豁免。
 
 方案与收据严格区分以下状态，任何两类状态均不得混同：
 
-- **本次执行（`execute` / `executed`）**：授权与前提齐备的当次实测项；退出码为 `0` 但业务目标未完成时只能记为 `incomplete`，绝不算通过。
-- **有效复用（`reuse` / `reused`）**：对象身份、对象形态、工具版本、判据版本、运行环境与覆盖范围六要素均未变，原结论为通过且证据文件 SHA-256 摘要核验无篡改。
-- **按版本政策接受（`policy-accept`）**：引用公开非空且与本次匹配的宿主或组件校准政策（消费者只需验证自身载荷与参数，无需索取提供方私有校准日志；仅凭包版本号不能推定全宿主适用）。
+- **本次执行（`execute` / `executed`）**：授权与前提齐备的当次实测项；退出码为 `0` 但业务目标未完成时只能记为 `incomplete`，且 `stats` 中存在 `skipped > 0`、`assertions === 0` 或 `failed > 0` 时严禁生成通过收据。
+- **有效复用（`reuse` / `reused`）**：对象身份、对象形态、工具版本、判据版本、运行环境与覆盖范围六要素均未变，原结论为通过、绑定 `reuseReceiptRef` 真实收据且证据文件 SHA-256 摘要核验无篡改。
+- **按版本政策接受（`policy-accept`）**：引用公开非空且与本次匹配的宿主或组件校准政策（仅归为 `exempted` 豁免，需独立非自签字授权；仅凭包版本号不能推定全宿主适用）。
 - **历史记录读取（`historical-read`）**：仅查阅过往记录，不满足本次复用核验条件。
-- **可选测试显式跳过（`explicitly_skipped`）**：仅适用于标记了 `optional: true` 的可选测试，经维护者确认跳过时，必须记录批准人、跳过原因、适用边界、残余风险与仍在兜底的基础必检门禁；其结论固定为 `not-evaluated`，**绝不混同于 `passed`**，必选权威门禁严禁跳过。
+- **可选测试显式跳过（`explicitly_skipped`）**：仅适用于标记了 `optional: true` 且不缺少必需真机首测收据的可选测试，经维护者确认跳过时，必须记录批准人、跳过原因、适用边界、残余风险与仍在兜底的基础必检门禁；其结论固定为 `not-evaluated`，**绝不混同于 `passed`**，必选权威门禁严禁跳过。
 - **编排/环境未执行（`not_executed` / `orchestration_error`）与产品失败（`failed` / `product_failure`）**：因 `PATH`、Node.js 版本或参数拼写导致未跑入产品逻辑时记为 `not_executed`（修环境后重跑），产品违反合同或判据时记为 `failed`（保留原失败记录交回开发修复）。
-- **未覆盖（`uncovered`）与不适用（`not-applicable`）**：缺前提或预算耗尽保持 `uncovered`；仅原要求持有方提供明确范围排除依据时才可标为 `not-applicable`。
+- **未覆盖（`uncovered`）与不适用（`not-applicable`）**：缺前提或预算耗尽保持 `uncovered`；仅原要求持有方提供独立非自签字范围排除依据时才可标为 `not-applicable`（归为 `exempted`）。
 
 达到约定的覆盖范围和判定标准后立即停止，不向无关宿主或模型组合外溢。
 
@@ -90,17 +112,18 @@ related_scenarios: [S-001, S-002, S-003]
 
 ## `sft` CLI 确定性校验与 `AC-*` 直接行为映射设计
 
-`packages/skill-family-test` 通过统一可执行入口 `sft`（退出码约定：`0` 核验通过、`1` 阻塞/门禁不通过、`2` 参数非法或路径越界违规）把上述方法规则落实为七项零网络确定性命令：
+`packages/skill-family-test` 通过统一可执行入口 `sft`（退出码约定：`0` 核验通过、`1` 阻塞/门禁不通过、`2` 参数非法或路径越界违规）把上述方法规则落实为八项零网络确定性命令：
 
 | 子命令 | 核心校验对象 | 关键防伪与直接行为规则 |
 | --- | --- | --- |
-| `sft validate-plan` | 测试方案结构、`bindings` 摘要、`acceptanceCriteria`（`US-033` / `US-SFT-002`） | 核对磁盘设计/需求原件 SHA-256 与方案一致，拒绝规划阶段预标 `passed`；区分真实行为层 `DIRECT_BEHAVIOR_LAYERS`（`integration`、`e2e`、`cli-smoke`、`direct-behavior`、`host`、`payload`、`scenario`、`acceptance` 或 `verificationDepth: "direct"`）、间接单测层（`unit`）与纯替身层 `MOCK_ONLY_LAYERS`（`unit-mock`、`mock`、`stub`）。无论字符串还是对象形态，缺少直接行为验证的 `AC-*` 默认发出中文 `SFT_AC_BEHAVIOR_WARNING`（保持向后兼容 `valid: true`），传入 `--strict-ac-behavior` 或声明 `requireDirectBehavior: true` 时升级为硬阻断。 |
-| `sft record-run` | 测试执行结果与收据生成 | 隔离 `explicitly_skipped`（结论恒为 `not-evaluated`、`passed: false`）与 `orchestration_error`（环境未跑进被测产品），拒绝无有效判据或仅靠静态存在充当通过。 |
-| `sft invalidate-changed` | 变更前后文件摘要与判据版本 | 逐一比对测试项依赖文件的 SHA-256 与 `criterionVersion`，保留未受影响旧证，仅使受改动波及或原件被篡改的条目失效。 |
-| `sft eval-smoke` | 工程化前最小代表性样本集与公开入口探针（`US-SFT-001`） | 要求至少 `2` 份结构/场景异构样本并校验修改前后交叉回归，支持公开技能入口 `entrypoint` 与无内部通关配方标记 `recipeFree`；`recipeFree: false` 默认告警，正式验收（`formalAcceptance: true` 或 `--strict-recipe-free`）下直接阻断。 |
-| `sft seal-mock` | 外部工具 / MCP / CLI 录制夹具 | 剥离令牌密钥等敏感凭据，规范化入参并计算 `argsSha256`、`responseSha256` 与 `fixtureDigestSha256`（仅输出 JSON 夹具）。 |
+| `sft validate-plan` | 测试方案结构、`bindings` 摘要、`acceptanceCriteria` 与防假桩边界 | 核对磁盘原件 SHA-256，拒绝预标 `passed`；扫描测试入口文件假桩特征并在缺少核验 `sealedReplayRef` 时强制降级为 `mock`（输出 `SFT_STUB_DOWNGRADED_TO_MOCK`）；对 `requiresLiveQualification: true` 阻断无 `liveQualificationRef` 的回放/复用/跳过（`SFT_LIVE_QUALIFICATION_REQUIRED`）；在 `stable-acceptance` 阶段自动强制直接行为阻断并核验 `reuseReceiptRef`；禁止 `not-applicable`/`policy-accept` 冒充 `direct` 或自签字豁免（`SFT_SELF_EXEMPTION_FORBIDDEN`）。 |
+| `sft record-run` | 测试执行结果与收据生成 | 隔离 `explicitly_skipped`（结论恒为 `not-evaluated`、`passed: false`）与 `orchestration_error`；当 `stats.skipped > 0`、`stats.assertions === 0` 或 `stats.failed > 0` 时拒绝生成通过收据；记录 `executionMode`、`stats` 与 `observedBoundaries`。 |
+| `sft invalidate-changed` | 变更前后文件摘要、判据版本与录制包保鲜 | 逐一比对源码/样式/锁文件 SHA-256 与 `criterionVersion`，并核验 `cassette` 磁盘摘要、超期天数（默认 30 天）与 `currentCliVersions` 版本一致性（过期立即标 `cassette_stale`）。 |
+| `sft eval-smoke` | 工程化前最小代表性样本集与公开入口探针（`US-SFT-001`） | 要求至少 `2` 份结构/场景异构样本并校验修改前后交叉回归，支持公开技能入口 `entrypoint` 与无内部通关配方标记 `recipeFree`；正式验收下直接阻断违规。 |
+| `sft seal-mock` | 外部工具 / MCP / CLI 录制夹具 | 剥离令牌密钥等敏感凭据，支持 `recordedAt`、`cliVersion`、`protocolFingerprint`、`maxAgeDays` 元数据，一并纳入 `fixtureDigestSha256`（仅输出 JSON 夹具）。 |
 | `sft verify-replay` | 离线工具调用轨迹与封存夹具 | 零外部请求校验工具调用参数、时序及必选期望消费闭环，夹具篡改或参数失配立即失败关闭（仅输出 JSON 收据）。 |
-| `sft render-report` | 结构化核收结果 JSON | 确定性生成结论前置 Markdown 摘要，分栏展示实测通过、有效复用、可选显式跳过、环境未执行与产品失败，以及验收条件直接行为覆盖告警。 |
+| `sft visual-signoff` | 终版前端源码实时摘要、双主题多视口全路由真实无遮罩静态帧、G17 语义寻址与 DOM 真值探针 | **仅接收终版静态帧收据核验，不接收交互前/后/复位序列**（同主题视口重复截图 SHA-256 防伪规则天然拒绝与 Before 一致的 Return 帧，交互往返等价应归项目 E2E 断言）。实时扫描 `uiSourcePaths` 计算 `actualUiSourceDigest` 并比对 `expectedUiSourceDigest` 与各帧 `capturedAt`（留 2 秒容差，改过一行前端代码旧签收即作废 `SFT_VISUAL_SIGNOFF_STALE`；在 `deliveryStage: "stable-acceptance"` 或启用 `--require-expected-digest` 时强制要求非空 `expectedUiSourceDigest`，缺省即拦截 `expected_ui_source_digest_required`）；核验主题×视口×路由矩阵全覆盖（`SFT_VISUAL_MATRIX_INCOMPLETE`）、PNG 魔数与 `IHDR` 尺寸、SHA-256、`masked === false`、`geometryViolations === 0`、G17 `semanticExposureViolations === 0` 与 `htmlAddressingViolations === 0`、`observations.length >= 1` 及 >=3 条 `domTruthProbes` 对齐。 |
+| `sft render-report` | 结构化核收结果 JSON | 确定性生成结论前置 Markdown 摘要，分栏展示实测通过、有效复用、可选显式跳过、环境未执行、产品失败与视觉签收核验结论。 |
 
 ## 发布协作边界
 

@@ -2,7 +2,7 @@
 
 本插件面向多宿主智能体环境（OpenAI Codex、Claude Code、Kimi Code、Qoder、WorkBuddy / CodeBuddy 及 Antigravity），提供测试规划与执行核收两个协同技能入口，帮助技能族项目围绕本轮真实变更制定有边界的测试方案、安全复用未受影响的既有证据，并在授权范围内核收测试结果。插件本身不签发业务通过或发布批准，所有领域判读权仍归原责任方。
 
-当前公开插件版本由根目录 `VERSION` 定义（`0.3.0`）。
+当前公开插件版本由根目录 `VERSION` 定义（`0.4.0`）。
 
 ---
 
@@ -13,7 +13,7 @@
 | `skill-family-test-plan` | 只制定测试方案，不运行被测产品。根据交付阶段、本轮变更、业务承诺与既有证据，明确划分本次执行、有效复用、可选显式跳过与未覆盖项，禁止在规划阶段预填通过结论。 |
 | `skill-family-test-run` | 依据已接受方案和用户明确授权组织真实运行或增量复用，区分环境未执行与产品失败，并将逐项核收结果写入调用方授权的 `resultFile` 或收据路径。 |
 
-随附的测试方法参考位于各技能目录下的 `references/testing-methodology.md`（修订身份 `design-testing-methodology@0.1.2`，由构建器受管投影生成，不可单独手改）。进入正式发布流程时，按随包携带的 `references/upstream/release-skill-0.9.34/` 公开规范交接候选结果。
+随附的测试方法参考位于各技能目录下的 `references/testing-methodology.md`（修订身份 `design-testing-methodology@0.2.0`，由构建器受管投影生成，不可单独手改）。进入正式发布流程时，按随包携带的 `references/upstream/release-skill-0.9.34/` 公开规范交接候选结果。
 
 公开载荷同时提供：
 - 六大宿主插件清单：`.codex-plugin/plugin.json`、`.claude-plugin/plugin.json`、`.codebuddy-plugin/plugin.json`、`.kimi-plugin/plugin.json`、`.qoder-plugin/plugin.json` 与根级 `plugin.json`（Antigravity）；
@@ -31,14 +31,14 @@
 
 1. **安装 AI 宿主插件**
 
-   在 Codex 中，使用以下命令从公开仓库固定标签 `skill-family-test-v0.3.0` 安装本插件：
+   在 Codex 中，使用以下命令从公开仓库固定标签 `skill-family-test-v0.4.0` 安装本插件：
 
    ```sh
-   codex plugin marketplace add ifoohoo/skill-family-test --ref skill-family-test-v0.3.0
+   codex plugin marketplace add ifoohoo/skill-family-test --ref skill-family-test-v0.4.0
    codex plugin add skill-family-test@skill-family-test
    ```
 
-   在 Claude Code、Kimi Code、Qoder 或 WorkBuddy / CodeBuddy 中，按各宿主的插件安装命令指向同一公开仓库固定标签 `skill-family-test-v0.3.0`（分别读取 `.claude-plugin/plugin.json`、`.kimi-plugin/plugin.json`、`.qoder-plugin/plugin.json` 或 `.codebuddy-plugin/plugin.json`）。在 Google Antigravity 中，将固定版本仓库克隆或符号链接至 `~/.gemini/config/plugins/skill-family-test`，宿主会自动识别根级 `plugin.json` 与原生 `skills/skill-family-test-{plan,run}/SKILL.md`。
+   在 Claude Code、Kimi Code、Qoder 或 WorkBuddy / CodeBuddy 中，按各宿主的插件安装命令指向同一公开仓库固定标签 `skill-family-test-v0.4.0`（分别读取 `.claude-plugin/plugin.json`、`.kimi-plugin/plugin.json`、`.qoder-plugin/plugin.json` 或 `.codebuddy-plugin/plugin.json`）。在 Google Antigravity 中，将固定版本仓库克隆或符号链接至 `~/.gemini/config/plugins/skill-family-test`，宿主会自动识别根级 `plugin.json` 与原生 `skills/skill-family-test-{plan,run}/SKILL.md`。
 
    安装并启用插件后，**当前已打开的会话不会自动加载新入口**；请新开一个宿主会话后再调用两个测试技能。
 
@@ -69,6 +69,7 @@ npx sft invalidate-changed --root /absolute/project/path --input invalidation-ma
 npx sft eval-smoke --root /absolute/project/path --input smoke-suite.json --strict-recipe-free --format markdown
 npx sft seal-mock --root /absolute/project/path --input raw-mock.json --out sealed-mock.json
 npx sft verify-replay --root /absolute/project/path --input replay-run.json --out replay-receipt.json
+npx sft visual-signoff --root /absolute/project/path --input visual-signoff.json --out visual-receipt.json --format markdown
 npx sft render-report --root /absolute/project/path --input receipt.json --out report.md
 ```
 

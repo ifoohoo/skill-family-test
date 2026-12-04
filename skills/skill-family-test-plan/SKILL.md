@@ -5,7 +5,7 @@ description: 根据技能族本轮变更、业务承诺与既有证据制定有�
 
 # 制定技能族测试方案
 
-本技能只负责制定和核验测试方案，支持在 AGY、DSH、Claude Code、Codex 等多宿主中立运行。读取参考一律以当前 `SKILL.md` 所在目录的 `references/testing-methodology.md`（修订身份 `design-testing-methodology@0.1.2`）为基准；仅当本次任务明确是开发回归时才查阅开发夹具，普通用户调用不把开发夹具当作依赖，也不按夹具名筛选结论。
+本技能只负责制定和核验测试方案，支持在 AGY、DSH、Claude Code、Codex 等多宿主中立运行。读取参考一律以当前 `SKILL.md` 所在目录的 `references/testing-methodology.md`（修订身份 `design-testing-methodology@0.2.0`）为基准；仅当本次任务明确是开发回归时才查阅开发夹具，普通用户调用不把开发夹具当作依赖，也不按夹具名筛选结论。
 
 ## 一、适用场景与不做边界
 
@@ -30,17 +30,17 @@ description: 根据技能族本轮变更、业务承诺与既有证据制定有�
 
 ## 三、分步工序与脚本/子智能体分工
 
-1. **核定交付阶段与影响面（主控规划）**：开发基线验证开发风险；候选交付可保留披露的未验证项；稳定验收须隔离实测且禁止未覆盖必测项。首次基线必含正常（`normal`）与风险失败（`risk-failure`）双路径。局部迭代按改动选层（脚本改单测、接线改集成、Skill 改无配方公开入口 E2E），不穷举无关宿主模型。部分单元发布不免项目级检查；工作区结果不顶替打包或远端安装对象；Foundation 宿主校准不代替载荷接线与业务语义。
-2. **原型防过拟合与无配方 E2E 规划（`sft eval-smoke`）**：原型阶段或遇“换材料失效”时，准备 ≥2 份异构真实样本与只读断言，推荐声明公开 `entrypoint`（如 `skills/<skill>/SKILL.md`）与 `recipeFree: true`，严禁向被测 Skill 塞入内部通关配方；普通任务与故障恢复专项分开规划。
+1. **核定交付阶段、三档分层与路由台账（主控规划）**：开发基线验证开发风险；候选交付可保留披露的未验证项；稳定验收自动开启严格直接行为阻断且禁止未覆盖项。首次基线必含正常（`normal`）与风险失败（`risk-failure`）双路径。局部迭代按三档分层选测：第一档高频单测与冒烟（不碰外部边界）；第二档常规行为回归（允许用 `sft seal-mock` 封存回放夹具替代手写假桩，命中 `stub` 特征且未绑定有效 `sealedReplayRef` 一律降级为 `mock`）；第三档真机首测与低频重边界（凡标有 `requiresLiveQualification: true` 的外部 CLI/LLM、跨技能子进程、桌面壳、宿主会话库、局域网或浏览器边界，缺有效 `liveQualificationRef` 时严禁复用或跳过）。涉及界面、服务端或 CLI 公开入口时，须附公开路由 100% 覆盖台账；面向前端或 Web 界面交付时，须将 **G17（主视觉业务名称与改动因果优先 + HTML 机器寻址保留 + 重名消歧门禁）** 纳入视觉签收计划，要求主视觉列表/标签/卡片展示业务名称及改动动因与能力范围摘要（豁免 `[data-disambig="1"]` 重名后缀、悬停 `title` 与 `<details>` 诊断折叠块）且保留实体 `data-*` 机器寻址属性；`not-applicable` 与 `policy-accept` 仅作豁免（`exempted`）不计入直接行为覆盖且严禁自签字豁免。
+2. **原型防过拟合与无配方 E2E 规划（`sft eval-smoke`）**：原型阶段或遇“换材料失效”时，准备 >=2 份异构真实样本与只读断言，推荐声明公开 `entrypoint`（如 `skills/<skill>/SKILL.md`）与 `recipeFree: true`，严禁向被测 Skill 塞入内部通关配方；普通任务与故障恢复专项分开规划。
 3. **独立隔离与 `sft validate-plan` 校验（独立子智能体 / CLI）**：独立验收材料由验收方隔离保管，不混入开发调试或外部润色；需独立审阅方案边界时在全新隔离上下文启动只读子智能体。安装公开 npm 包 `skill-family-test`（提供 `sft` CLI）后，交付前运行：
    `npx sft validate-plan --root /absolute/project/path --input test-plan.json --strict-ac-behavior --format markdown`
-   核验每条 `AC-*`（无论字符串还是对象形态）至少绑定一条真实行为层（`integration` / `e2e` / `cli-smoke` / `direct-behavior` 或 `verificationDepth: "direct"`）用例，杜绝纯替身或纯单测充数。未装 CLI 时按上表人工逐项核对。
+   核验每条 `AC-*`（无论字符串还是对象形态）至少绑定一条真实行为层用例，以及 `sealedReplayRef` / `liveQualificationRef` / `reuseReceiptRef` 磁盘摘要。未装 CLI 时按上表人工逐项核对。
 
 ## 四、AI 首轮自审清单与完成判据
 
-- 未运行被测代码、未预标 `passed`，材料状态互斥且无空政策覆盖复用；
+- 未运行被测代码、未预标 `passed`，材料状态互斥、无自签字豁免且未用假桩测试冒充直接行为覆盖；
 - 独立验收材料与开发夹具严格分库，多阶段对象未用工作区结论顶替后阶段产物；
-- 每条 `AC-*` 均具备直接行为验证绑定，技能族 E2E 坚持无内部配方公开入口原则；
+- 每条 `AC-*` 均具备直接行为验证绑定，`requiresLiveQualification` 项未缺真机收据跳过或复用，公开路由全量入账，界面交付已规划 G17 语义与 `data-*` 机器寻址门禁；
 - 写明停止条件与获准降级差距（不折算虚构成功率），`sft validate-plan` 通过即停。
 
 <!-- @feature TST001 @scenario S-001 S-003 -->

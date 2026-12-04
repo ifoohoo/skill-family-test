@@ -5,7 +5,7 @@ description: 按已接受的测试方案与明确授权组织真实测试执行�
 
 # 组织技能族测试执行与核收
 
-本技能依据已接受的测试方案和调用方的明确执行授权，组织真实测试运行、增量复用核对与结构化收据核收，支持在 AGY、DSH、Claude Code、Codex 等多宿主中立运行。加载本技能时，以当前 `SKILL.md` 所在目录定位 `references/testing-methodology.md`（修订身份 `design-testing-methodology@0.1.2`）及 `references/upstream/release-skill-0.9.34/02-project-config.md` 规范参考；仅当本次任务明确是开发回归时才查阅开发夹具，普通用户调用不把开发夹具当作依赖。
+本技能依据已接受的测试方案和调用方的明确执行授权，组织真实测试运行、增量复用核对与结构化收据核收，支持在 AGY、DSH、Claude Code、Codex 等多宿主中立运行。加载本技能时，以当前 `SKILL.md` 所在目录定位 `references/testing-methodology.md`（修订身份 `design-testing-methodology@0.2.0`）及 `references/upstream/release-skill-0.9.34/02-project-config.md` 规范参考；仅当本次任务明确是开发回归时才查阅开发夹具，普通用户调用不把开发夹具当作依赖。
 
 ## 一、适用场景与不做边界
 
@@ -24,19 +24,20 @@ description: 按已接受的测试方案与明确授权组织真实测试执行�
 
 ## 三、分步工序与脚本/子智能体分工
 
-1. **聚焦实测与派生刷新（执行方）**：实施与返工期间先运行直接验证改动的聚焦测试；修改稳定后调用官方入口刷新受管生成物或锁文件，再在冻结快照上集中审阅并运行一次完整权威门禁，不为每处微调反复空跑全套。
-2. **多样本探针、工具替身与增量失效（`sft` CLI）**：在项目或环境中安装公开 npm 包 `skill-family-test`（提供 `sft` CLI）后按需调用：
-   - **增量失效重算**：`npx sft invalidate-changed --root /absolute/project/path --input invalidation-manifest.json --format markdown`，按依赖文件 SHA-256 与 `criterionVersion` 只重跑受波及项，判据升级后旧规则通过自动失效，未改依赖的有效项不重复空跑。
-   - **无配方公开入口探针**：`npx sft eval-smoke --root /absolute/project/path --input smoke-suite.json --strict-recipe-free --format markdown`，核验公开 `entrypoint`、≥2 份异构样本与修改前后交叉回归，正式验收禁止 `recipeFree: false`。
-   - **外部工具替身回放**：用 `sft seal-mock` 脱敏封存夹具，再用 `npx sft verify-replay --root /absolute/project/path --input replay-run.json --out replay-receipt.json` 在零外部副作用下校验参数与调用时序。
-3. **独立判读、收据核收与发布交接（独立验收方 / `release-skill@0.9.34`）**：独立验收样本与答案由验收方隔离保管，在独立隔离上下文或原验收职责方完成判读，严禁混入开发上下文。用 `npx sft record-run --root /absolute/project/path --input run-input.json --out receipt.json --format markdown` 生成核收收据与报告。处于真实发布流程时，对照 `release-skill@0.9.34` 随包参考只读消费 `requirementsFile` 与 `subjectDigest`，将逐项 `disposition` 写回授权 `resultFile`（不含顶层 `PASS`），缺证交回同一候选路径，新旧版本兼容性由消费方实核。
+1. **三档分层聚焦实测与防空跑校验（执行方）**：日常开发与返工只跑受影响的高频冒烟或 `seal-mock` 封存回放回归；涉及 `requiresLiveQualification` 真机首测能力时先跑通真机无替身（`live-unmocked`）验证并留存收据；收集 `stats` 时凡存在 `skipped > 0`、`assertions === 0` 或 `failed > 0` 一律禁止标为 `passed`（可选跳过须单列 `optional: true` 的 `explicitly_skipped` 条目）。修改稳定后刷新受管锁与派生文件，在冻结快照集中审阅并运行批末一次完整权威门禁。
+2. **多样本探针、录制包保鲜、视觉签收与增量失效（`sft` CLI）**：在项目或环境中安装公开 npm 包 `skill-family-test`（提供 `sft` CLI）后按需调用：
+   - **增量失效重算**：`npx sft invalidate-changed --root /absolute/project/path --input invalidation-manifest.json --format markdown`，按源码/样式/锁文件 SHA-256、`criterionVersion` 及 `cassette` 录制包摘要、过期天数（默认 30 天）与 `currentCliVersions` 自动淘汰过期旧证，未受影响且已核验的低频依赖免重复空跑。
+   - **无配方公开入口探针**：`npx sft eval-smoke --root /absolute/project/path --input smoke-suite.json --strict-recipe-free --format markdown`，核验公开 `entrypoint`、>=2 份异构样本与修改前后交叉回归，正式验收禁止 `recipeFree: false`。
+   - **外部工具替身回放**：用 `sft seal-mock` 脱敏并记录版本与协议指纹封存夹具，再用 `npx sft verify-replay --root /absolute/project/path --input replay-run.json --out replay-receipt.json` 离线校验。
+   - **终版视觉签收门禁（含 G17）**：前端/Web 界面交付前运行 `npx sft visual-signoff --root /absolute/project/path --input visual-signoff.json --out visual-receipt.json`，实时核验终版前端代码哈希、全主题×多视口×全路由无遮罩真图（`IHDR` 尺寸、SHA-256、`geometryViolations === 0`、`capturedAt` 晚于源码改动时间）、**G17（主视觉业务名称与改动因果优先 + HTML 机器寻址保留 + 重名消歧门禁）**（核验 `semanticExposureViolations === 0`，拦截主视觉裸内部 ID/裸路径/裸元数据而豁免 `[data-disambig="1"]` 重名后缀、悬停 `title` 与 `<details>` 折叠块；核验 `htmlAddressingViolations === 0`，拦截剥离实体行/卡片 `data-*` 机器寻址属性）及 >=3 条 DOM 真值探针；改过一行前端代码旧签收即刻失效。
+3. **独立判读、收据核收与发布交接（独立验收方 / `release-skill@0.9.34`）**：独立验收样本与答案由验收方隔离保管，在独立隔离上下文或原验收职责方完成判读，严禁混入开发上下文。用 `npx sft record-run --root /absolute/project/path --input run-input.json --out receipt.json --format markdown` 生成核收收据与报告（记录 `executionMode`、`stats` 与 `observedBoundaries`）。处于真实发布流程时，对照 `release-skill@0.9.34` 随包参考只读消费 `requirementsFile` 与 `subjectDigest`，将逐项 `disposition` 写回授权 `resultFile`（不含顶层 `PASS`），缺证交回同一候选路径，新旧版本兼容性由消费方实核。
 
 ## 四、AI 首轮自审清单与完成判据
 
 - 全部执行命令均具备调用方明确授权，未越权执行 Git 或远端发布写操作；
-- 退出码 0 未顶替业务通过，`explicitly_skipped` 未计入 `passed`，`orchestration_error` 与 `product_failure` 严格分栏；
-- 独立验收材料未泄入开发或润色上下文，局部复测未冒充批末完整门禁，获准降级如实写明差距；
-- 必测项均已实测或六要素有效复用、证据 SHA-256 核验无篡改且无未披露缺口，达到停止条件即止。
+- 退出码 0 未顶替业务通过，`skipped > 0` 或零断言未充当通过，`explicitly_skipped` 未计入 `passed`，`orchestration_error` 与 `product_failure` 严格分栏；
+- 涉及前端/Web 交付时已通过 `sft visual-signoff` 终版源码哈希绑定的双主题多视口无遮罩视觉签收及 G17 主视觉业务名称/改动因果与 HTML `data-*` 机器寻址核验，独立验收材料未泄入开发上下文；
+- 必测项均已实测或经依赖/录制包保鲜核验有效复用、证据 SHA-256 无篡改且达到停止条件即止。
 
 <!-- @feature TST002 @scenario S-001 S-002 S-003 -->
 <!-- @feature TST003 @scenario S-004 -->

@@ -66,6 +66,11 @@
           "type": "boolean",
           "description": "是否为该项目首次建立测试基线；为 true 时必须同时安排代表性正常路径与风险失败路径。"
         },
+        "targetProductKind": {
+          "type": "string",
+          "enum": ["end-user-human", "library-or-internal"],
+          "description": "被测产品面向的对象类型；为 end-user-human（终端人类产品）时，强制核对 L0（Day-0 冷启动供应链）与 L1（Day-1 首次运行显性引导）两项生命周期维度（或经独立授权标为 not-applicable）。"
+        },
         "stopCondition": {
           "type": "string",
           "minLength": 1,
@@ -201,6 +206,34 @@
                 "type": "array",
                 "items": { "type": "string", "minLength": 1 },
                 "description": "该测试条目覆盖或依赖的源码、样式、锁文件及配置路径模式列表。"
+              },
+              "lifecycleDimension": {
+                "type": "string",
+                "enum": ["L0", "L1"],
+                "description": "面向终端人类产品时标注该条目承接的冷启动生命周期维度：L0（Day-0 安装与插件闭包供应链）或 L1（Day-1 首次运行显性引导与锚点双射）。"
+              },
+              "skillRef": {
+                "$ref": "#/definitions/fileRef",
+                "description": "支柱二（layer: ux-cognitive）零先验认知盲测所依据的 SKILL.md 修订身份与 SHA-256 摘要引用。"
+              },
+              "manualRef": {
+                "$ref": "#/definitions/fileRef",
+                "description": "支柱三（layer: doc-usability）照文档可用性验证所依据的用户手册原件与 SHA-256 摘要引用。"
+              },
+              "uiSourceDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$",
+                "description": "支柱三（layer: doc-usability）验证时绑定的前端源码 64 位小写 SHA-256 摘要。"
+              },
+              "docUsabilityFixtures": {
+                "type": "array",
+                "items": { "type": "string", "enum": ["raw-dir", "mature-repo"] },
+                "uniqueItems": true,
+                "description": "支柱三（layer: doc-usability）双夹具覆盖声明：raw-dir（Stage 1 未初始化原始目录）与 mature-repo（Stage 2 成熟工程夹具仓）。"
+              },
+              "hasMachineTerminalAssertions": {
+                "type": "boolean",
+                "description": "支柱三（layer: doc-usability）是否附带可机读终态断言；仅 true 时允许将 verificationDepth 升格为 direct。"
               }
             }
           }
@@ -293,6 +326,39 @@
                 "type": "array",
                 "items": { "type": "string" },
                 "description": "静态或运行期命中的假桩特征标记列表。"
+              },
+              "layer": {
+                "type": "string",
+                "minLength": 1,
+                "description": "可选的测试层级标注（如 unit、integration、e2e、ux-cognitive、doc-usability），用于核收支柱二/三防混同与原件绑定。"
+              },
+              "lifecycleDimension": {
+                "type": "string",
+                "enum": ["L0", "L1"],
+                "description": "可选的冷启动生命周期维度标注（L0 Day-0 供应链 / L1 Day-1 显性引导）。"
+              },
+              "skillRef": {
+                "$ref": "#/definitions/fileRef",
+                "description": "支柱二（ux-cognitive）收据绑定的 SKILL.md 文件引用与 SHA-256。"
+              },
+              "manualRef": {
+                "$ref": "#/definitions/fileRef",
+                "description": "支柱三（doc-usability）收据绑定的用户手册原件与 SHA-256。"
+              },
+              "uiSourceDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$",
+                "description": "支柱三（doc-usability）收据绑定的前端源码 64 位小写 SHA-256 摘要。"
+              },
+              "docUsabilityFixtures": {
+                "type": "array",
+                "items": { "type": "string", "enum": ["raw-dir", "mature-repo"] },
+                "uniqueItems": true,
+                "description": "支柱三（doc-usability）实测覆盖的双夹具列表（raw-dir / mature-repo）。"
+              },
+              "hasMachineTerminalAssertions": {
+                "type": "boolean",
+                "description": "支柱三（doc-usability）实测是否包含可机读终态断言。"
               }
             }
           }

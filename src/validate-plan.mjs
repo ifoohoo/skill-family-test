@@ -313,6 +313,7 @@ function normalizeDeclaredCriteria(rawCriteria, findings) {
 function classifyItemBehaviorDepth(item, layer, disposition, { hasStubBoundary = false, hasStubSignature = false, hasVerifiedSealedReplay = false } = {}) {
   if (disposition === "not-applicable" || disposition === "policy-accept") return "exempted";
   const lowerLayer = layer ? layer.toLowerCase() : "";
+  // 假桩与纯 mock 判定永远优先于支柱二/三或普通层，杜绝 mockOnly/stub 借 doc-usability 升格或逃逸拦截
   if (
     hasStubBoundary ||
     (hasStubSignature && !hasVerifiedSealedReplay) ||
@@ -321,6 +322,14 @@ function classifyItemBehaviorDepth(item, layer, disposition, { hasStubBoundary =
     MOCK_ONLY_LAYERS.has(lowerLayer)
   ) {
     return "mock";
+  }
+  if (lowerLayer === "ux-cognitive") {
+    // 支柱二零先验认知盲测固定为咨询性 indirect，绝不可充当直接行为硬覆盖
+    return "indirect";
+  }
+  if (lowerLayer === "doc-usability") {
+    // 支柱三照文档可用性默认 indirect，仅在显式附带机器终态断言且声明 direct 时升格
+    return item?.verificationDepth === "direct" && item?.hasMachineTerminalAssertions === true ? "direct" : "indirect";
   }
   if (item?.verificationDepth === "direct" || (DIRECT_BEHAVIOR_LAYERS.has(lowerLayer) && item?.verificationDepth !== "indirect")) {
     return "direct";
@@ -358,14 +367,24 @@ function isHandledSemanticSchemaError(err, items) {
   return false;
 }
 
-async function verifyBindingRef(ref, label, root, findings) {
-  if (!ref || typeof ref !== "object") {
-    pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, `${label} 缺少绑定对象；请提供包含 path 与 sha256 的文件引用。`);
+async function verifyBindingRef(ref, label, root, findings, itemId = null) {
+  if (!ref || typeof ref !== "object" || Array.isArray(ref)) {
+    pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `${label} 缺少绑定对象；请提供包含 path 与 sha256 的文件引用。`);
     return;
   }
-  const relPath = normalizeRelativePath(ref.path, `${label}.path`);
+  if (typeof ref.path !== "string" || ref.path.trim() === "") {
+    pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `${label} 缺少非空相对路径 path。`);
+    return;
+  }
+  let relPath;
+  try {
+    relPath = normalizeRelativePath(ref.path, `${label}.path`);
+  } catch (err) {
+    pushFinding(findings, err.code ?? SFT_ERROR_CODES.IO_CONTAINMENT, itemId, err.message, err.details);
+    return;
+  }
   if (typeof ref.sha256 !== "string" || !SHA256_HEX_REGEX.test(ref.sha256)) {
-    pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, `${label}（"${relPath}"）缺少 64 位小写十六进制 sha256 摘要。`);
+    pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `${label}（"${relPath}"）缺少 64 位小写十六进制 sha256 摘要。`);
     return;
   }
   if (!root) {
@@ -381,13 +400,13 @@ async function verifyBindingRef(ref, label, root, findings) {
       pushFinding(
         findings,
         SFT_ERROR_CODES.DIGEST_TAMPERED,
-        null,
+        itemId,
         `${label}（"${relPath}"）的磁盘实际摘要与计划绑定摘要不一致；请刷新测试计划输入绑定后再执行。`,
         { path: relPath, expectedSha256: ref.sha256, actualSha256: actual.sha256 },
       );
     }
   } catch (err) {
-    pushFinding(findings, err.code ?? SFT_ERROR_CODES.IO_CONTAINMENT, null, err.message, err.details);
+    pushFinding(findings, err.code ?? SFT_ERROR_CODES.IO_CONTAINMENT, itemId, err.message, err.details);
   }
 }
 
@@ -469,6 +488,7 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
   const coveredCriteriaSet = new Set();
   const criteriaItemMap = new Map();
   const uncoveredIds = [];
+  const lifecycleDimensions = { L0: [], L1: [] };
   let hasNormalBaseline = false;
   let hasRiskFailureBaseline = false;
 
@@ -523,6 +543,82 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
       if (Array.isArray(rawList)) {
         for (const ac of rawList) {
           if (typeof ac === "string" && ac.trim() !== "") itemCriteria.add(ac.trim());
+        }
+      }
+    }
+
+    const lowerLayer = layer ? layer.toLowerCase() : "";
+    const isLifecycleDimItem = item?.lifecycleDimension === "L0" || item?.lifecycleDimension === "L1";
+
+    // 支柱二（ux-cognitive）防混同硬校验：固定 indirect，禁止标 direct；执行/复用必绑 skillRef
+    if (lowerLayer === "ux-cognitive") {
+      if (item?.verificationDepth === "direct") {
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.PLAN_INVALID,
+          itemId,
+          `条目 "${itemId}" 属于支柱二零先验认知盲测（layer: "ux-cognitive"），固定为咨询性 indirect，严禁将 verificationDepth 标为 "direct" 替代确定性直接行为覆盖。`,
+          { reasonCode: "ux_cognitive_cannot_be_direct" },
+        );
+      }
+      if (disposition === "execute" || disposition === "reuse") {
+        if (!item?.skillRef) {
+          pushFinding(
+            findings,
+            SFT_ERROR_CODES.PLAN_INVALID,
+            itemId,
+            `支柱二条目 "${itemId}"（layer: "ux-cognitive"）在执行或复用时必须通过 skillRef 绑定所用 SKILL.md 的路径与 SHA-256 修订身份。`,
+            { reasonCode: "ux_cognitive_skill_ref_required" },
+          );
+        } else {
+          await verifyBindingRef(item.skillRef, `items[${idx}].skillRef`, root, findings, itemId);
+        }
+      }
+    }
+
+    // 支柱三（doc-usability）防混同与双夹具绑定校验
+    if (lowerLayer === "doc-usability") {
+      if (item?.verificationDepth === "direct" && item?.hasMachineTerminalAssertions !== true) {
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.PLAN_INVALID,
+          itemId,
+          `支柱三条目 "${itemId}"（layer: "doc-usability"）默认属于 indirect，仅当显式声明 hasMachineTerminalAssertions: true（附带机器终态断言）时才允许升格为 verificationDepth: "direct"。`,
+          { reasonCode: "doc_usability_direct_requires_assertions" },
+        );
+      }
+      if (disposition === "execute" || disposition === "reuse") {
+        if (!item?.manualRef) {
+          pushFinding(
+            findings,
+            SFT_ERROR_CODES.PLAN_INVALID,
+            itemId,
+            `支柱三条目 "${itemId}"（layer: "doc-usability"）在执行或复用时必须通过 manualRef 绑定用户手册原件的路径与 SHA-256。`,
+            { reasonCode: "doc_usability_manual_ref_required" },
+          );
+        } else {
+          await verifyBindingRef(item.manualRef, `items[${idx}].manualRef`, root, findings, itemId);
+        }
+        if (typeof item?.uiSourceDigest !== "string" || !SHA256_HEX_REGEX.test(item.uiSourceDigest)) {
+          pushFinding(
+            findings,
+            SFT_ERROR_CODES.PLAN_INVALID,
+            itemId,
+            `支柱三条目 "${itemId}"（layer: "doc-usability"）在执行或复用时必须绑定 64 位小写前端源码摘要 uiSourceDigest。`,
+            { reasonCode: "doc_usability_ui_digest_required" },
+          );
+        }
+        if (normalizedStage === "stable-acceptance") {
+          const fixtures = Array.isArray(item?.docUsabilityFixtures) ? item.docUsabilityFixtures : [];
+          if (!fixtures.includes("raw-dir") || !fixtures.includes("mature-repo")) {
+            pushFinding(
+              findings,
+              SFT_ERROR_CODES.PLAN_INVALID,
+              itemId,
+              `稳定业务验收阶段下支柱三条目 "${itemId}"（layer: "doc-usability"）须通过 docUsabilityFixtures 覆盖双夹具 ["raw-dir", "mature-repo"]（Stage 1 原始目录与 Stage 2 成熟工程仓）。`,
+              { reasonCode: "doc_usability_dual_fixture_required" },
+            );
+          }
         }
       }
     }
@@ -617,7 +713,7 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
         }
       }
     } else if (disposition === "policy-accept") {
-      if (!item?.policy?.name || !item?.policy?.publicCoverage) {
+      if (typeof item?.policy?.name !== "string" || item.policy.name.trim() === "" || typeof item?.policy?.publicCoverage !== "string" || item.policy.publicCoverage.trim() === "") {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `条目 "${itemId}" 按版本政策接受时，必须注明非空的 policy.name 与公开覆盖范围 policy.publicCoverage。`);
       }
       const policyAuth = item?.policy?.authorizedBy ?? item?.approvedBy;
@@ -631,12 +727,12 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
             { reasonCode: "self_exemption_forbidden" },
           );
         }
-      } else if (itemCriteria.size > 0 || normalizedStage === "stable-acceptance") {
+      } else if (itemCriteria.size > 0 || isLifecycleDimItem || normalizedStage === "stable-acceptance") {
         pushFinding(
           findings,
           SFT_ERROR_CODES.SELF_EXEMPTION_FORBIDDEN,
           itemId,
-          `条目 "${itemId}" 使用 policy-accept 豁免验收条件或处于稳定业务验收阶段时，必须提供独立的非自签字 policy.authorizedBy。`,
+          `条目 "${itemId}" 使用 policy-accept 豁免验收条件、L0/L1 生命周期维度或处于稳定业务验收阶段时，必须提供独立的非自签字 policy.authorizedBy。`,
           { reasonCode: "self_exemption_forbidden" },
         );
       }
@@ -650,7 +746,7 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
         );
       }
     } else if (disposition === "not-applicable") {
-      if (!item?.notApplicable?.authorizedBy || !item?.notApplicable?.reason) {
+      if (typeof item?.notApplicable?.authorizedBy !== "string" || item.notApplicable.authorizedBy.trim() === "" || typeof item?.notApplicable?.reason !== "string" || item.notApplicable.reason.trim() === "") {
         pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, itemId, `条目 "${itemId}" 标记为不适用时，必须记录原要求持有方 notApplicable.authorizedBy 与范围依据 reason。`);
       } else if (isSelfExemption(item.notApplicable.authorizedBy, item?.criterionHolder)) {
         pushFinding(
@@ -686,6 +782,15 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
         hasStubSignature,
         hasVerifiedSealedReplay,
       });
+      if (isLifecycleDimItem) {
+        const qualifiesForLifecycle =
+          disposition === "not-applicable" ||
+          disposition === "policy-accept" ||
+          (lowerLayer !== "ux-cognitive" && depth !== "mock" && (normalizedStage !== "stable-acceptance" || depth === "direct"));
+        if (qualifiesForLifecycle) {
+          lifecycleDimensions[item.lifecycleDimension].push({ id: itemId, disposition, layer: layer ?? "unspecified", depth });
+        }
+      }
       const isLiveExecution = disposition === "execute" && isPureUnmockedLiveExecution;
       for (const acId of itemCriteria) {
         coveredCriteriaSet.add(acId);
@@ -705,6 +810,21 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
 
   if (planInput.firstBaseline === true && (!hasNormalBaseline || !hasRiskFailureBaseline)) {
     pushFinding(findings, SFT_ERROR_CODES.PLAN_INVALID, null, "首次建立基线（firstBaseline: true）时，必须至少安排一条代表性正常路径（workflowRole: normal）和一条风险失败路径（workflowRole: risk-failure）为本次执行。");
+  }
+
+  if (planInput.targetProductKind === "end-user-human") {
+    for (const dim of ["L0", "L1"]) {
+      if (lifecycleDimensions[dim].length === 0) {
+        const desc = dim === "L0" ? "Day-0 冷启动供应链（安装产物、CLI 与工作流插件闭包）" : "Day-1 首次运行显性引导与锚点双射";
+        pushFinding(
+          findings,
+          SFT_ERROR_CODES.PLAN_INVALID,
+          null,
+          `面向终端人类产品（targetProductKind: "end-user-human"）必须在测试计划中显式覆盖 ${dim} 维度（${desc}），或经独立授权标为 not-applicable 并注明理由。`,
+          { lifecycleDimension: dim, reasonCode: "missing_l0_l1_dimension" },
+        );
+      }
+    }
   }
 
   const uncoveredCriteria = [];
@@ -804,6 +924,7 @@ export async function validateTestPlan(planInput, { root = null, strictAcBehavio
     strictAcBehavior: effectiveStrict,
     methodRevision: planInput.methodRevision ?? null,
     layerCoverage,
+    lifecycleDimensions,
     coveredCriteria: [...coveredCriteriaSet].sort(),
     uncoveredCriteria,
     directBehaviorCriteria: [...directBehaviorCriteria].sort(),

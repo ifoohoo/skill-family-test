@@ -31,15 +31,64 @@ function extractExecutionTelemetry(raw) {
   if (raw?.stats && typeof raw.stats === "object" && !Array.isArray(raw.stats)) extra.stats = raw.stats;
   if (Array.isArray(raw?.observedBoundaries)) extra.observedBoundaries = raw.observedBoundaries;
   if (Array.isArray(raw?.stubSignatureHits)) extra.stubSignatureHits = raw.stubSignatureHits;
+  if (typeof raw?.layer === "string" && raw.layer.trim() !== "") extra.layer = raw.layer.trim();
+  if (raw?.lifecycleDimension === "L0" || raw?.lifecycleDimension === "L1") extra.lifecycleDimension = raw.lifecycleDimension;
+  if (raw?.skillRef && typeof raw.skillRef === "object") extra.skillRef = raw.skillRef;
+  if (raw?.manualRef && typeof raw.manualRef === "object") extra.manualRef = raw.manualRef;
+  if (typeof raw?.uiSourceDigest === "string") extra.uiSourceDigest = raw.uiSourceDigest;
+  if (Array.isArray(raw?.docUsabilityFixtures)) extra.docUsabilityFixtures = raw.docUsabilityFixtures;
+  if (typeof raw?.hasMachineTerminalAssertions === "boolean") extra.hasMachineTerminalAssertions = raw.hasMachineTerminalAssertions;
   return extra;
 }
 
+async function checkPillarReceiptBindings(raw, idx, root, findings, id) {
+  const lowerLayer = typeof raw?.layer === "string" ? raw.layer.trim().toLowerCase() : "";
+  if (lowerLayer === "ux-cognitive") {
+    if (!raw?.skillRef) {
+      findings.push({
+        code: SFT_ERROR_CODES.RECEIPT_INVALID,
+        itemId: id,
+        message: `支柱二收据项 "${id}"（layer: "ux-cognitive"）必须通过 skillRef 绑定所用 SKILL.md 的路径与 SHA-256 修订身份。`,
+      });
+    } else {
+      await checkEvidenceRef(raw.skillRef, `items[${idx}].skillRef`, root, findings, id);
+    }
+  } else if (lowerLayer === "doc-usability") {
+    if (!raw?.manualRef) {
+      findings.push({
+        code: SFT_ERROR_CODES.RECEIPT_INVALID,
+        itemId: id,
+        message: `支柱三收据项 "${id}"（layer: "doc-usability"）必须通过 manualRef 绑定用户手册原件的路径与 SHA-256。`,
+      });
+    } else {
+      await checkEvidenceRef(raw.manualRef, `items[${idx}].manualRef`, root, findings, id);
+    }
+    if (typeof raw?.uiSourceDigest !== "string" || !SHA256_HEX_REGEX.test(raw.uiSourceDigest)) {
+      findings.push({
+        code: SFT_ERROR_CODES.RECEIPT_INVALID,
+        itemId: id,
+        message: `支柱三收据项 "${id}"（layer: "doc-usability"）必须提供 64 位小写前端源码摘要 uiSourceDigest。`,
+      });
+    }
+  }
+}
+
 async function checkEvidenceRef(ref, label, root, findings, itemId) {
-  if (!ref || typeof ref !== "object") {
+  if (!ref || typeof ref !== "object" || Array.isArray(ref)) {
     findings.push({ code: SFT_ERROR_CODES.RECEIPT_INVALID, itemId, message: `${label} 必须是包含 path 与 sha256 的文件引用对象。` });
     return null;
   }
-  const relPath = normalizeRelativePath(ref.path, `${label}.path`);
+  if (typeof ref.path !== "string" || ref.path.trim() === "") {
+    findings.push({ code: SFT_ERROR_CODES.RECEIPT_INVALID, itemId, message: `${label} 缺少非空相对路径 path。` });
+    return null;
+  }
+  let relPath;
+  try {
+    relPath = normalizeRelativePath(ref.path, `${label}.path`);
+  } catch (err) {
+    findings.push({ code: err.code ?? SFT_ERROR_CODES.IO_CONTAINMENT, itemId, message: err.message, ...(err.details ?? {}) });
+    return null;
+  }
   if (typeof ref.sha256 !== "string" || !SHA256_HEX_REGEX.test(ref.sha256)) {
     findings.push({ code: SFT_ERROR_CODES.RECEIPT_INVALID, itemId, message: `${label}（"${relPath}"）必须携带 64 位小写 sha256 摘要。` });
     return { path: relPath, sha256: ref.sha256 ?? null };
@@ -203,6 +252,7 @@ export async function recordTestRun(runInput, { root = null, outPath = null } = 
         applicabilityBoundary: raw.applicabilityBoundary ?? null,
         residualRisks,
         fallbackGates,
+        ...extractExecutionTelemetry(raw),
         evidence,
       });
       continue;
@@ -224,6 +274,7 @@ export async function recordTestRun(runInput, { root = null, outPath = null } = 
         reason: raw.reason ?? "验证命令因环境、PATH 或调用参数问题未能执行，需修正环境后重跑",
         command: raw.command ?? null,
         exitCode: raw.exitCode ?? null,
+        ...extractExecutionTelemetry(raw),
         evidence,
       });
       continue;
@@ -298,6 +349,7 @@ export async function recordTestRun(runInput, { root = null, outPath = null } = 
         if (!raw.acceptedBy || evidence.length === 0) {
           findings.push({ code: SFT_ERROR_CODES.RECEIPT_INVALID, itemId: id, message: `已执行通过项 "${id}" 必须提供原领域验收人 acceptedBy 及至少一份可核验的 evidence 文件引用。` });
         }
+        await checkPillarReceiptBindings(raw, idx, root, findings, id);
         passedIds.push(id);
       } else if (verdict === "failed") {
         failedIds.push(id);
@@ -339,8 +391,10 @@ export async function recordTestRun(runInput, { root = null, outPath = null } = 
           message: `复用项 "${id}" 不满足有效复用六要素前提：要求 prior.verdict 为 passed、非纯历史读取，且 ${REUSE_KEYS.join("/")}（对象身份/形态/工具版本/判据版本/环境/范围）与 current 完全一致。`,
         });
       }
-      if (disposition === "reused") reusedIds.push(id);
-      else notApplicableIds.push(id);
+      if (disposition === "reused") {
+        await checkPillarReceiptBindings(raw, idx, root, findings, id);
+        reusedIds.push(id);
+      } else notApplicableIds.push(id);
       normalizedItems.push({
         id,
         requirementId: raw.requirementId ?? id,

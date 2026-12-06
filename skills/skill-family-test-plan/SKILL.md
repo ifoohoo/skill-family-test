@@ -15,7 +15,8 @@ description: 根据技能族本轮变更、业务承诺与既有证据制定有�
 
 ## 二、核心对象与输入输出契约
 
-- **输入五要素**：交付阶段（`development-baseline` / `candidate-delivery` / `stable-acceptance`）、本轮变更范围、业务承诺与验收条件（`AC-*`，支持字符串或 `{ id, description, requireDirectBehavior }`）、既有证据及被测资产与判据路径。
+- **输入五要素**：交付阶段（`development-baseline` / `candidate-delivery` / `stable-acceptance`）、本轮变更范围、业务承诺与验收条件（`AC-*`，支持字符串或 `{ id, description, requireDirectBehavior }`）、既有证据及被测资产与判据路径。面向终端人类用户产品时应声明 `targetProductKind: "end-user-human"`，在计划中显式覆盖 `lifecycleDimension: "L0"`（Day-0 冷启动安装、CLI 与插件闭包供应链）与 `lifecycleDimension: "L1"`（Day-1 首次运行显性引导与锚点双射），纯底层库可标 `library-or-internal` 或经独立授权标为 `not-applicable`。
+- **三支柱防混同契约**：支柱二零先验认知盲测（`layer: "ux-cognitive"`）固定为咨询性 `indirect`，执行或复用必绑 `skillRef`（`SKILL.md` SHA-256），严禁标为 `direct` 替代确定性直接行为覆盖；支柱三照文档可用性（`layer: "doc-usability"`）默认 `indirect`（仅附 `hasMachineTerminalAssertions: true` 时可升格 `direct`），必绑 `manualRef` 与 `uiSourceDigest`，稳定验收阶段须覆盖 `docUsabilityFixtures: ["raw-dir", "mature-repo"]` 双夹具。
 - **输出产物**：绑定设计/需求原件 SHA-256 摘要（`bindings`）、明确 `stopCondition` 与逐项条目（写明层级、对象、入口、判据持有人），每项唯一归入下列互斥状态：
 
 | 材料状态 | 适用边界与核验条件 |

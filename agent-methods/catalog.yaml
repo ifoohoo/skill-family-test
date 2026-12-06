@@ -1,7 +1,7 @@
 schemaVersion: 1
 catalog:
   id: skill-family-test
-  version: "0.4.0"
+  version: "0.5.0"
 entries:
   - ref: skill-family-test.plan
     provider:
